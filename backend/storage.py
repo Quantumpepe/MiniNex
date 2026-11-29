@@ -28,6 +28,17 @@ SCHEMA = (
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )""",
+    """CREATE TABLE IF NOT EXISTS mininex_portfolio_schedule (
+        privy_did TEXT PRIMARY KEY REFERENCES mininex_accounts(privy_did),
+        next_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
+    """CREATE TABLE IF NOT EXISTS mininex_portfolio_observations (
+        privy_did TEXT NOT NULL REFERENCES mininex_accounts(privy_did),
+        at_ms BIGINT NOT NULL,
+        value_usd NUMERIC(36,2) NOT NULL CHECK (value_usd >= 0),
+        coverage TEXT NOT NULL,
+        PRIMARY KEY (privy_did,at_ms)
+    )""",
     """CREATE TABLE IF NOT EXISTS mininex_asset_hwm (
         privy_did TEXT NOT NULL REFERENCES mininex_accounts(privy_did),
         asset TEXT NOT NULL CHECK (asset IN ('BTC','ETH')),

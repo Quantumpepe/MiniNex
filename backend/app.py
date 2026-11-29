@@ -45,6 +45,7 @@ from .native_live_eth_buy_source import get_original_eth_buy_source
 from .native_thor_transaction_status import get_private_original_protocol_status
 from .user_paper import read_user_paper, start_user_paper, set_user_paper_status, step_user_paper, add_paper_mark_to_market
 from .personal_paper_worker import PersonalPaperWorker
+from .portfolio_history import PortfolioHistoryWorker, read_portfolio_history
 from .eth_auto_live_sessions import EthAutoLiveWorker, start_eth_auto, pause_eth_auto, get_eth_auto_session
 from .shared_evm_passive_settlement import PassiveEvmSettlementWorker
 from .native_passive_settlement import PassiveNativeSettlementWorker
@@ -169,6 +170,7 @@ market = MarketDataService()
 extra_markets = ExtraMarketData()
 paper = PaperAutoEngine(market)
 personal_paper = PersonalPaperWorker(market,extra_markets)
+portfolio_history = PortfolioHistoryWorker(market,extra_markets)
 eth_auto_live = EthAutoLiveWorker(market)
 evm_passive_settlement = PassiveEvmSettlementWorker()
 native_passive_settlement = PassiveNativeSettlementWorker()
@@ -191,9 +193,11 @@ async def lifespan(app: FastAPI):
     await native_auto_live.start()
     await evm_passive_settlement.start()
     await native_passive_settlement.start()
+    await portfolio_history.start()
     try:
         yield
     finally:
+        await portfolio_history.stop()
         await native_passive_settlement.stop()
         await evm_passive_settlement.stop()
         await native_auto_live.stop()
@@ -2460,6 +2464,12 @@ def trade_preferences_update(
         ),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/portfolio/history")
+def owner_portfolio_history(authorization: str | None = Header(default=None)):
+    did = verify_privy_bearer(authorization)["user_id"]
+    return JSONResponse(read_portfolio_history(did), headers={"Cache-Control": "private, no-store"})
 
 
 @app.get("/api/portfolio/realized-return")
