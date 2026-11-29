@@ -3,7 +3,20 @@
  * Identity and mode are distinct from PAPER storage.
  */
 const PREFIX='mininex:live-equity:v2:';
-const AGE=24*60*60*1000, BUCKET=30000, MAX=2880;
+const DAY=24*60*60*1000, AGE=7*DAY, BUCKET=30000, ARCHIVE_BUCKET=5*60*1000, MAX=4610;
+// Keep recent observations at full resolution, compact older days without
+// changing their observed value or timestamp. No calendar-day reset.
+function retain(points,now){
+  const kept=[];
+  for(const p of points){
+    if(!valid(p,now))continue;
+    const last=kept.at(-1);
+    if(last&&p.at<=last.at)continue;
+    if(last&&p.at<=now-DAY&&Math.floor(last.at/ARCHIVE_BUCKET)===Math.floor(p.at/ARCHIVE_BUCKET))kept[kept.length-1]=p;
+    else kept.push(p);
+  }
+  return kept.slice(-MAX);
+}
 const key=did=>typeof did==='string'&&did.startsWith('did:privy:')&&did.length<=256
   ?PREFIX+encodeURIComponent(did):null;
 const valid=(p,now)=>p&&Number.isSafeInteger(p.at)&&p.at<=now&&p.at>=now-AGE&&
@@ -18,10 +31,10 @@ export function readLiveEquity(did,storage,now=Date.now()){
     const record=JSON.parse(raw);
     if(record?.version!==2||!Array.isArray(record.points))return [];
     let last=-Infinity;
-    return record.points.slice(-MAX).filter(p=>{
+    return retain(record.points.filter(p=>{
       if(!valid(p,now)||p.at<=last)return false;
       last=p.at;return true;
-    }).map(({at,value,coverage})=>({at,value,coverage}));
+    }).map(({at,value,coverage})=>({at,value,coverage})),now);
   }catch{return [];}
 }
 export function appendLiveEquity(points,summary,now=Date.now()){
@@ -30,7 +43,7 @@ export function appendLiveEquity(points,summary,now=Date.now()){
      !Number.isSafeInteger(now)||
      typeof summary.observedEquityUsd!=='number'||!Number.isFinite(summary.observedEquityUsd)||
      summary.observedEquityUsd<0)return points;
-  const next=points.filter(p=>valid(p,now));
+  const next=retain(points,now);
   const sample={at:now,value:summary.observedEquityUsd,coverage:summary.coverage};
   const last=next.at(-1);
   if(last&&last.at>=now)return next;
@@ -49,17 +62,20 @@ export function saveLiveEquity(did,points,storage){
 
 // LIVE chart plots only recorded total portfolio amounts and timestamps.
  // Wallet coverage metadata belongs to valuation diagnostics, not the graph.
-export function livePortfolioSparkline(samples,{recentMs=15*60*1000}={}){
+export function livePortfolioSparkline(samples,{recentMs=AGE}={}){
   if(!Array.isArray(samples)||!Number.isFinite(recentMs)||recentMs<=0)return null;
   const ordered=samples.filter(p=>p&&Number.isFinite(p.at)&&Number.isFinite(p.value)&&p.value>=0)
     .sort((a,b)=>a.at-b.at);
   const last=ordered.at(-1);
   if(!last)return null;
-  const start=last.at-recentMs;
-  const points=ordered.filter(p=>p.at>=start);
+  const points=ordered.filter(p=>p.at>=last.at-recentMs);
+  // Use the observed span, with a 15-minute minimum to avoid exaggerating
+  // very short histories. Older days remain visible after reopening.
+  const span=Math.min(recentMs,Math.max(15*60*1000,last.at-points[0].at));
+  const start=last.at-span;
   const values=points.map(p=>p.value),lo=Math.min(...values),hi=Math.max(...values);
   const spread=Math.max(hi-lo,Math.max(0.01,hi*0.02));
-  const x=p=>8+(p.at-start)/recentMs*184;
+  const x=p=>8+(p.at-start)/span*184;
   const y=p=>36-((p.value-lo+(spread-(hi-lo))/2)/spread)*24;
   const line=points.map((p,i)=>(i?'L':'M')+x(p).toFixed(1)+' '+y(p).toFixed(1)).join(' ');
   return {line,area:points.length>1?line+' L192 45 L'+x(points[0]).toFixed(1)+' 45 Z':'',

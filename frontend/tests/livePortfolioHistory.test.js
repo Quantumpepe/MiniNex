@@ -21,7 +21,8 @@ test('live history persists exact valuation observations separately per owner',(
   assert.equal(saveLiveEquity(owner,points,storage),true);
   assert.deepEqual(readLiveEquity(owner,storage,now+60000),points);
   assert.deepEqual(readLiveEquity('did:privy:two',storage,now+60000),[]);
-  assert.deepEqual(readLiveEquity(owner,storage,now+25*3600000),[]);
+  assert.ok(readLiveEquity(owner,storage,now+25*3600000).length>0);
+  assert.deepEqual(readLiveEquity(owner,storage,now+8*24*3600000),[]);
   const chart=paperSparkline(points);
   assert.ok(chart.line.includes('L'));
   assert.equal(chart.positive,false);
@@ -58,4 +59,21 @@ test('a lost verified wallet component does not supersede an earlier observation
   assert.equal(losesWalletCoverage('POL:native','POL:wrapped'),true);
   assert.equal(losesWalletCoverage('POL:unknown','POL:full'),false);
   assert.equal(losesWalletCoverage('POL:full','POL:unpriced'),true);
+});
+
+
+test('LIVE observations continue across days and reopening without a new baseline',()=>{
+  const day=24*3600000,now=Date.UTC(2026,10,29,0,5),owner='did:privy:continuous';
+  const map=new Map(),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};
+  const summary=value=>({mode:'LIVE_WALLET',valuationAvailable:true,coverage:'POL:full',observedEquityUsd:value});
+  let points=appendLiveEquity([],summary(12),now-2*day);
+  points=appendLiveEquity(points,summary(13),now-day);
+  assert.ok(saveLiveEquity(owner,points,storage));
+  points=readLiveEquity(owner,storage,now);
+  points=appendLiveEquity(points,summary(11.75),now);
+  assert.equal(points.length,3);
+  const chart=livePortfolioSparkline(points);
+  assert.equal(chart.count,3);
+  assert.equal(chart.positive,false);
+  assert.match(chart.line,/^M8\.0 .*L192\.0 /);
 });
