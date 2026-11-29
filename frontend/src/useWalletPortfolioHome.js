@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {readLiveEquity,appendLiveEquity,saveLiveEquity,losesWalletCoverage} from './livePortfolioHistory.js';
+import {readLiveEquity,appendLiveEquity,saveLiveEquity,losesWalletCoverage,mergeLiveEquity} from './livePortfolioHistory.js';
 import {usePrivy} from '@privy-io/react-auth';
 import {API_BASE} from './data.js';
 import {onConfirmedWalletTransfer} from './walletBalanceRefresh.js';
@@ -26,6 +26,43 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
   const [samples,setSamples]=useState({did:null,points:[]});
   const [lastValued,setLastValued]=useState({did:null,summary:null});
   const [realized,setRealized]=useState({did:null,data:null});
+  // Retrieve server history even if all local observations were lost in an
+  // OTA restart. The server samples independently of this component.
+  useEffect(()=>{
+    if(!ready||!authenticated||!did||!visible)return;
+    let active=true,inFlight=false;
+    const controller=new AbortController();
+    const syncHistory=async()=>{
+      if(inFlight||!active||document.hidden)return;
+      inFlight=true;
+      try{
+        const token=await tokenRef.current();
+        if(!token)return;
+        const response=await fetch(API_BASE+'/api/portfolio/history',{
+          headers:{Authorization:'Bearer '+token,Accept:'application/json'},
+          cache:'no-store',signal:controller.signal
+        });
+        if(!response.ok)return;
+        const data=await response.json();
+        if(data?.mode!=='LIVE_WALLET_HISTORY'||data.currency!=='USD'||
+           !Array.isArray(data.points)||data.points.length>2500||!active)return;
+        setSamples(prev=>{
+          if(!active)return prev;
+          const local=prev.did===did?prev.points:readLiveEquity(did);
+          return {did,points:mergeLiveEquity(local,data.points)};
+        });
+      }catch{/* Keep local observations when server history is temporarily unavailable. */}
+      finally{inFlight=false;}
+    };
+    void syncHistory();
+    const timer=window.setInterval(syncHistory,60000);
+    const refresh=()=>{if(!document.hidden)void syncHistory();};
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{active=false;controller.abort();window.clearInterval(timer);
+      window.removeEventListener('focus',refresh);
+      document.removeEventListener('visibilitychange',refresh);};
+  },[ready,authenticated,did,visible,refreshNonce]);
   useEffect(()=>{
     if(!ready||!authenticated||!did||!visible)return;
     let active=true,inFlight=false;

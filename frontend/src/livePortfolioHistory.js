@@ -51,6 +51,15 @@ export function appendLiveEquity(points,summary,now=Date.now()){
     return [...next.slice(0,-1),sample].slice(-MAX);
   return [...next,sample].slice(-MAX);
 }
+// Merge durable backend observations into the same user-scoped local cache.
+export function mergeLiveEquity(local,remote,now=Date.now()){
+  if(!Array.isArray(remote)||!Array.isArray(local))return local;
+  const byBucket=new Map();
+  for(const p of [...local,...remote]){
+    if(valid(p,now))byBucket.set(Math.floor(p.at/BUCKET),p);
+  }
+  return retain([...byBucket.values()].sort((a,b)=>a.at-b.at),now);
+}
 export function saveLiveEquity(did,points,storage){
   try{
     const k=key(did),store=storage??window.localStorage;
