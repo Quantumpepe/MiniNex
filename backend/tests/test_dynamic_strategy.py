@@ -238,8 +238,8 @@ def test_spot_downtrend_sells_owned_coin_without_leverage():
         coin_quantity=0.01,cost_basis=700.0,entry_price=70000,
         peak_price=70000)
     engine._signal=lambda asset,now,price:{
-        **signal(),"momentum_60s_pct":-0.13,
-        "momentum_180s_pct":-0.25,"recent_mean_price":69900,
+        **signal(),"momentum_60s_pct":-0.70,
+        "momentum_180s_pct":-1.30,"recent_mean_price":69900,
     }
     engine.process_asset("BTC",verified(69850),1000)
     p=engine.portfolios["BTC"]
@@ -567,3 +567,32 @@ def test_spot_short_all_in_rebuy_keeps_coin_quantity_comparison():
     assert p.last_decision=="PAPER_BUY"
     assert p.coin_quantity>40
     assert 0 <= p.stable_cash < 5
+
+
+@pytest.mark.parametrize("asset", ["BTC","ETH","BNB","SOL","XRP","TRX","POL","AVAX","LINK","QNT","UNI","ARB"])
+def test_small_spot_position_does_not_sell_on_uneconomic_decline(asset):
+    engine=PaperAutoEngine(Market())
+    p=PaperPortfolio(asset=asset,settlement="USDC",strategy_mode="SPOT_SHORT",
+                     coin_quantity=10.0,cost_basis=100.0,entry_price=10.0,
+                     peak_price=10.0)
+    engine.portfolios[asset]=p
+    engine._signal=lambda asset,now,price:{
+        **signal(),"momentum_60s_pct":-0.13,
+        "momentum_180s_pct":-0.25,"recent_mean_price":10.0,
+    }
+    engine.process_asset(asset,verified(9.99),1000)
+    assert p.coin_quantity==10.0
+    assert p.trade_count==0
+    assert p.last_reason=="SPOT_DOWNTREND_COST_NOT_COVERED"
+
+
+def test_small_link_position_retains_emergency_protection():
+    engine=PaperAutoEngine(Market())
+    p=PaperPortfolio(asset="LINK",settlement="USDC",strategy_mode="SPOT_SHORT",
+                     coin_quantity=10.0,cost_basis=100.0,entry_price=10.0,
+                     peak_price=10.0)
+    engine.portfolios["LINK"]=p
+    engine._signal=lambda asset,now,price:{"ready":False,"reason":"NO_HISTORY"}
+    engine.process_asset("LINK",verified(9.3),1000)
+    assert p.coin_quantity==0.0
+    assert p.last_reason=="RISK_EMERGENCY_EXIT"
