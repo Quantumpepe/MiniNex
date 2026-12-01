@@ -70,6 +70,19 @@ def _restore(asset: str, settlement: str, state: dict, initial: Decimal) -> Pape
     return p
 
 
+def _restore_last_sale_proceeds(p: PaperPortfolio, events: list[dict]) -> None:
+    """Backfill old JSON sessions from the original immutable sale event."""
+    if p.last_sale_proceeds is not None or not p.last_sold_quantity:
+        return
+    if not events or events[-1].get("kind")!="PAPER_SELL":
+        return
+    event=events[-1]
+    proceeds=event.get("net_proceeds")
+    if (event.get("asset")==p.asset and type(proceeds) in (float,int)
+            and math.isfinite(proceeds) and proceeds>0):
+        p.last_sale_proceeds=float(proceeds)
+
+
 def _reconcile_virtual_budget(p: PaperPortfolio, current: Decimal, requested: Decimal) -> bool:
     """Rebase PAPER cash without rewriting fills, positions or realized PnL.
 
@@ -473,6 +486,8 @@ def step_user_paper(did: str,asset: str,market: Any,now: float) -> dict:
                 # Shared market snapshot, individual portfolio. We do not connect
                 # to Privy signer or transfer any assets here.
                 p=_restore(asset,row["settlement"],row["state_json"],row["initial_demo_cash"])
+                if p.last_sale_proceeds is None and p.last_sold_quantity:
+                    _restore_last_sale_proceeds(p,_trades(cur,did,asset,limit=1))
                 p.strategy_mode=row["strategy_mode"]
                 # Apply saved percentage to this session, including on a new baseline.
                 # The session row lock prevents duplicate credits across workers.
