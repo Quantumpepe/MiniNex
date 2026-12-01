@@ -128,3 +128,51 @@ async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
         stable=stable,amount=amount,rates=rates,now=int(time.time()),
         gas_units=_rpc_positive_hex(gas),gas_price_wei=_rpc_positive_hex(price),
         mode=mode,decision=decision,**rebuy)
+
+
+async def review_direct_token_rebuy(*, report, prepared, asset, stable,
+                                   amount, rates, client):
+    """Use only verified proceeds of the preceding fully closed cycle."""
+    from .live_strategy_economics import _number
+    if report.get("asset")!=asset or report.get("mode")!="RECONCILED_EVM_FIFO_NET_READ_ONLY":
+        raise ValueError("Missing verified reentry history")
+    closes=report["closed_trades"]
+    if not closes:
+        # Initial position may be established without a previous sale.
+        if report.get("remaining_fifo_units") not in (None,"0"):
+            return {"allowed":False,"reason":"SPOT_POSITION_ALREADY_OPEN"}
+        return {"allowed":True}
+    if (report.get("wallet_address")!=prepared["wallet_address"]
+            or _number(report["remaining_fifo_units"])!=0):
+        return {"allowed":False,"reason":"SPOT_POSITION_ALREADY_OPEN"}
+    last=closes[-1]
+    if last.get("stable")!=stable:
+        return {"allowed":False,"reason":"SPOT_REBUY_SETTLEMENT_CHANGED"}
+    tx=prepared["unsigned_transaction"]
+    data=tx["data"]
+    if not data.startswith("0x04e45aaf") or len(data)!=2+8+7*64:
+        raise ValueError("Unsupported exact BUY calldata")
+    minimum=Decimal(int(data[10+5*64:10+6*64],16)).scaleb(-18)
+    now=int(time.time())
+    stable_rate=_price(rates,stable,now)
+    gas=await _rpc(client,method="eth_estimateGas",
+        params=[{k:tx[k] for k in ("from","to","data","value")}],req_id=931)
+    gas_price=await _rpc(client,method="eth_gasPrice",params=[],req_id=932)
+    fee=Decimal(_rpc_positive_hex(gas)*_rpc_positive_hex(gas_price)).scaleb(-18)*Decimal("1.25")*_price(rates,"ETH",int(time.time()))
+    net_sale=Decimal(last["sale_proceeds_after_sell_costs_usd"])
+    if not net_sale.is_finite() or net_sale<=0:
+        return {"allowed":False,"reason":"SPOT_REBUY_NO_NET_SALE_PROCEEDS"}
+    # Bound to original stable received as well as the historic net USD
+    # proceeds; other wallet cash is not counted towards improvement.
+    cap=min(_number(last["sale_stable_quantity"])*stable_rate,net_sale)-fee
+    if cap<=0:
+        return {"allowed":False,"reason":"SPOT_REBUY_COST_NOT_COVERED"}
+    if Decimal(amount)*stable_rate>cap:
+        from decimal import ROUND_DOWN
+        smaller=(cap/stable_rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
+        if smaller<=0:
+            return {"allowed":False,"reason":"SPOT_REBUY_COST_NOT_COVERED"}
+        return {"allowed":False,"reason":"SPOT_REBUY_RESIZE","resize":format(smaller,"f")}
+    if minimum<=_number(last["sold_quantity"],positive=True):
+        return {"allowed":False,"reason":"SPOT_REBUY_COST_NOT_COVERED"}
+    return {"allowed":True}
