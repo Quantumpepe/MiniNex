@@ -177,6 +177,7 @@ def _claim_locked(cur,*,did,nonce,observed,old_scopes,now):
         "target_digest":digest,"target_scopes_json":target,
         "target_revisions_json":revised,"idempotency_key":key,
         "candidate":policy,"new_coin":changed,
+        "budget_revision_changed":changed in old and revised[changed]!=g["revisions_json"][changed],
     }
 
 
@@ -326,6 +327,9 @@ def _finish_locked(cur,*,did,claim,remote):
     y=cur.fetchone()
     if type(y) is not dict or y.get("status")!="PATCH_VERIFIED":
         raise HTTPException(409,"Original wallet consent not consumed")
+    if claim.get("budget_revision_changed"):
+        from .live_budget_topup import finish_locked
+        finish_locked(cur,did=did,claim=claim)
     return {
         "status":"GRANT_VERIFIED","one_original_signer":True,
         "new_coin":claim["new_coin"],
@@ -448,6 +452,7 @@ def _load_reconcilable_claim(did,nonce):
         "idempotency_key":saved["update_idempotency_key"],
         "candidate":policy,
         "new_coin":changed,
+        "budget_revision_changed":changed in source and saved["target_revisions_json"][changed]!=saved["original_revisions_json"][changed],
     }
 
 

@@ -1426,6 +1426,17 @@ SCHEMA += (
 from .shared_evm_wallet_policy_schema import WALLET_POLICY_SCHEMA
 from .shared_evm_central_runtime_schema import CENTRAL_EVM_SCHEMA
 SCHEMA += WALLET_POLICY_SCHEMA
+SCHEMA += (
+    """CREATE TABLE IF NOT EXISTS mininex_live_budget_topups (
+        privy_did TEXT NOT NULL REFERENCES mininex_accounts(privy_did),
+        asset TEXT NOT NULL,
+        previous_budget NUMERIC(28,6) NOT NULL CHECK(previous_budget > 0),
+        target_budget NUMERIC(28,6) NOT NULL CHECK(target_budget > previous_budget),
+        old_revision BIGINT NOT NULL CHECK(old_revision > 0),
+        target_revision BIGINT NOT NULL CHECK(target_revision = old_revision + 1),
+        PRIMARY KEY(privy_did,asset)
+    )""",
+)
 # Expands EXISTING journals in place without altering user grants/holds.
 SCHEMA += CENTRAL_EVM_SCHEMA
 SCHEMA += (

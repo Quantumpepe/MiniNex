@@ -119,6 +119,8 @@ def _paper_state_with_runtime(p: PaperPortfolio, stored: dict | None,
         data["runtime_elapsed_seconds"]=0.0
     if active and "runtime_active_since" not in data:
         data["runtime_active_since"]=now
+    if original.get("explicit_paper_budget") is True:
+        data["explicit_paper_budget"]=True
     if original.get("pause_exit_pending") is True:
         data["pause_exit_pending"]=True
     return data
@@ -499,7 +501,8 @@ def step_user_paper(did: str,asset: str,market: Any,now: float) -> dict:
                 if preference is None:
                     raise HTTPException(503,"Personal demo budget unavailable")
                 previous=Decimal(row["initial_demo_cash"])
-                requested=PAPER_START_USD*Decimal(preference["percent"])/Decimal(100)
+                requested=(previous if row["state_json"].get("explicit_paper_budget") is True else
+                           PAPER_START_USD*Decimal(preference["percent"])/Decimal(100))
                 applied=_reconcile_virtual_budget(p,previous,requested)
                 new_initial=requested if applied else previous
                 new_percent=int(preference["percent"]) if applied else row["budget_percent"]
