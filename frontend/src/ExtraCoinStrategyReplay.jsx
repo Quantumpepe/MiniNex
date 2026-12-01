@@ -15,6 +15,9 @@ export default function ExtraCoinStrategyReplay({
   onRetryPreference,liveMode=false,
 }) {
   const [result,setResult]=useState(null);
+  const [sessionState,setSessionState]=useState(null);
+  const hasSession=['ACTIVE','PAUSED','EXIT_PENDING'].includes(sessionState);
+  useEffect(()=>{setSessionState(null);},[asset,liveMode]);
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
   const ref=useRef({id:0,controller:null});
@@ -70,14 +73,14 @@ export default function ExtraCoinStrategyReplay({
   return <section className="mininex-extra-replay" aria-label={asset+' '+t.extraReplayTitle}>
     <strong>{liveMode?t.extraReplayTitleLive:t.extraReplayTitle}</strong>
     <form className="mininex-extra-replay-form" onSubmit={run}>
-      <label><span>{t.extraReplayBudget}</span>
+      {!hasSession&&<label><span>{t.extraReplayBudget}</span>
         <input type="number" inputMode="numeric" min="1" step="1"
-          value={options.budget} disabled={!enabled||busy}
+          value={options.budget} disabled={!enabled||busy||(liveMode&&hasSession)}
           onChange={event=>onChange(asset,'budget',event.target.value)}/>
         {getDisplayCurrency()!=='USD'&&<small>≈ {formatMoney(options.budget,document.documentElement.lang)}</small>}
-      </label>
+      </label>}
       <label><span>{t.privySetupMode}</span>
-        <select value={options.mode} disabled={!enabled||busy}
+        <select value={options.mode} disabled={!enabled||busy||(liveMode&&hasSession)}
           onChange={event=>onChange(asset,'mode',event.target.value)}>
           <option value="LONG">{t.privySetupLong}</option>
           <option value="SPOT_SHORT">{t.privySetupSpotShort}</option>
@@ -85,13 +88,13 @@ export default function ExtraCoinStrategyReplay({
         </select>
       </label>
       <label><span>{t.privySetupHorizon}</span>
-        <select value={options.horizon} disabled={!enabled||busy}
+        <select value={options.horizon} disabled={!enabled||busy||(liveMode&&hasSession)}
           onChange={event=>onChange(asset,'horizon',event.target.value)}>
           {HORIZONS.map(value=><option key={value} value={value}>{value}</option>)}
         </select>
       </label>
       <label><span>{t.privySetupStable||'Handelswährung'}</span>
-        <select value={options.stable||'USDC'} disabled={!enabled||busy}
+        <select value={options.stable||'USDC'} disabled={!enabled||busy||(liveMode&&hasSession)}
           onChange={event=>onChange(asset,'stable',event.target.value)}>
           <option value="USDC">USDC</option>
           <option value="USDT">USDT</option>
@@ -103,7 +106,7 @@ export default function ExtraCoinStrategyReplay({
       </button>}
     </form>
     <ExtraCoinPaperControl asset={asset} t={t} enabled={enabled} liveMode={liveMode}
-      getAccessToken={getAccessToken} options={options} onChange={onChange}/>
+      getAccessToken={getAccessToken} options={options} onChange={onChange} onSessionState={setSessionState}/>
     {!budgetOk&&<p className="privy-wallet-description" role="alert">
       {t.extraReplayBudgetInvalid}
     </p>}

@@ -2681,8 +2681,13 @@ def paper_budget_add(asset: str,body: PaperBudgetTopupRequest,
     _require_paper_visible()
     did=verify_privy_bearer(authorization)["user_id"]
     from .paper_budget_topup import topup
-    return JSONResponse(topup(did,asset,body.additional_usd,body.expected_budget_usd),
-                        headers={"Cache-Control":"private, no-store"})
+    result=topup(did,asset,body.additional_usd,body.expected_budget_usd)
+    if asset in ("BTC","ETH"):
+        result=add_paper_mark_to_market(result,market)
+    else:
+        from .extra_paper import mark_to_market
+        result=mark_to_market(result,extra_markets)
+    return JSONResponse(result,headers={"Cache-Control":"private, no-store"})
 
 
 class ExtraPaperStartRequest(BaseModel):

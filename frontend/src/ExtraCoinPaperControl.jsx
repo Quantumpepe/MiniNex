@@ -8,7 +8,7 @@ import {validExtraPaperState,extraPaperCanStart,liveOwnerSessionPath,
 // One opt-in server-side PAPER session per coin and account. Its simulation
 // persists when Android closes; no wallet, live orders, approvals or deposits.
 export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
-                                               options,onChange,liveMode=false}){
+                                               options,onChange,liveMode=false,onSessionState}){
   const [data,setData]=useState(null);
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -142,6 +142,7 @@ export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
     }
   };
 
+  useEffect(()=>{onSessionState?.(data?.asset===asset?data.status:null);},[asset,data?.asset,data?.status,onSessionState]);
   const state=data?.status;
   const liveCounters=liveMode?liveOwnerCounters(data,asset):null;
   const position=data?.position||{};
