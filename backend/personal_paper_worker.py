@@ -13,6 +13,7 @@ import os
 import time
 from typing import Any
 
+import httpx
 import psycopg
 from psycopg.rows import dict_row
 
@@ -126,6 +127,9 @@ class PersonalPaperWorker:
             if not auto_worker_allowed():
                 continue
             try:
+                from .paper_route_costs import refresh_paper_costs
+                async with httpx.AsyncClient(timeout=5,follow_redirects=False) as client:
+                    await refresh_paper_costs(client)
                 # Never block the API event loop with PostgreSQL or signal work.
                 await asyncio.to_thread(process_active_sessions,self.market)
             except asyncio.CancelledError:

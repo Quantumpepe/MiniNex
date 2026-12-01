@@ -129,6 +129,7 @@ async def execute_internal_evm_strategy_signal(
     side:str,stable:str,amount:str,budget_revision:int,
     client:httpx.AsyncClient,
     central:bool=False,
+    ordinary_exit_review:dict|None=None,
 )->dict:
     """Process a single server-originated strategy event without requoting.
 
@@ -148,13 +149,74 @@ async def execute_internal_evm_strategy_signal(
         did=did,asset=asset,side=side,stable=stable,
         strategy_run_id=strategy_run_id,signal_event_id=signal_event_id)
 
-    prepared=await prepare_owner_evm_swap(
-        did,asset=asset,side=side,stable=stable,amount=amount)
-    quote_sha=_fingerprint_prepared_quote(prepared)
-    rates=await fetch_evm_policy_reference_rates(asset,stable)
-    amount_usd=verified_evm_quote_usd_notional(
-        prepared=prepared,asset=asset,side=side,stable=stable,
-        amount=amount,prices=rates,now=int(time.time()))
+    report=None
+    if ordinary_exit_review is not None:
+        from .live_direct_token_exit_review import ASSETS, WRAPPED_ASSETS
+        if (asset not in ASSETS|{"ETH"}
+                or (asset=="ETH" and side!="BUY")
+                or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
+                or type(ordinary_exit_review.get("decision")) is not dict):
+            raise ValueError("Invalid direct-token strategy review context")
+        # Reconcile history before requesting the short-lived swap quote.
+        if side=="SELL" or ordinary_exit_review["mode"]=="SPOT_SHORT":
+            try:
+                if asset in WRAPPED_ASSETS or asset=="ETH":
+                    import asyncio
+                    from .live_position_economics import read_strategy_position_economics
+                    report=await asyncio.to_thread(read_strategy_position_economics,
+                        did,asset=asset,family="ETHEREUM" if asset=="ETH" else "WRAPPED_SPOT",
+                        wallet=ordinary_exit_review["wallet"].lower(),
+                        quantity=amount if side=="SELL" else None)
+                else:
+                    from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
+                    report=await read_owner_erc20_verified_realized_net(
+                        did=did,asset=asset,client=client)
+            except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
+
+    original_amount=amount
+    for attempt in range(2):
+        prepared=await prepare_owner_evm_swap(
+            did,asset=asset,side=side,stable=stable,amount=amount)
+        quote_sha=_fingerprint_prepared_quote(prepared)
+        rates=await fetch_evm_policy_reference_rates(asset,stable)
+        amount_usd=verified_evm_quote_usd_notional(
+            prepared=prepared,asset=asset,side=side,stable=stable,
+            amount=amount,prices=rates,now=int(time.time()))
+        if ordinary_exit_review is not None:
+            from .live_direct_token_exit_review import review_direct_token_exit, review_direct_token_rebuy
+            try:
+                if side=="SELL":
+                    review=await review_direct_token_exit(
+                        report=report,prepared=prepared,asset=asset,stable=stable,
+                        amount=amount,rates=rates,mode=ordinary_exit_review["mode"],
+                        decision=ordinary_exit_review["decision"],client=client,did=did)
+                    if review.get("allow_ordinary_sell") is not True:
+                        return {"asset":asset,"state":"WAIT","reason":review["reason"]}
+                else:
+                    if asset=="ETH":
+                        from .live_eth_route_economics import review_eth_native_buy
+                        review=await review_eth_native_buy(
+                            report=report,prepared=prepared,stable=stable,
+                            amount=amount,rates=rates,client=client,
+                            mode=ordinary_exit_review["mode"],decision=ordinary_exit_review["decision"],
+                            maximum_input=original_amount)
+                    else:
+                        review=await review_direct_token_rebuy(
+                            report=report,prepared=prepared,asset=asset,stable=stable,
+                            amount=amount,rates=rates,client=client,
+                            mode=ordinary_exit_review["mode"],
+                            maximum_input_amount=original_amount)
+                    if review.get("allowed") is not True:
+                        if attempt==0 and review.get("resize"):
+                            amount=review["resize"]
+                            continue
+                        return {"asset":asset,"state":"WAIT","reason":review["reason"]}
+                if _fingerprint_prepared_quote(prepared)!=quote_sha:
+                    raise ValueError("Reviewed quote changed")
+            except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                return {"asset":asset,"state":"WAIT","reason":"LIVE_EXIT_COST_UNVERIFIED" if side=="SELL" else "LIVE_REBUY_COST_UNVERIFIED"}
+        break
     funding={}
     if side=="BUY" and asset in ("ETH","LINK","QNT","UNI","BTC","XRP","SOL","TRX"):
         try:

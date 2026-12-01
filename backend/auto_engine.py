@@ -40,6 +40,7 @@ class PaperCosts:
     slippage_pct: float = 0.08
     btc_network_usd: float = 2.50
     eth_network_usd: float = 1.50
+    pricing_basis: str = "PAPER ESTIMATES ONLY; no executable quotes or live gas estimates"
 
     @property
     def rate(self) -> float:
@@ -59,7 +60,7 @@ class PaperCosts:
             "slippage_pct": self.slippage_pct,
             "estimated_network_cost_btc_usd": self.btc_network_usd,
             "estimated_network_cost_eth_usd": self.eth_network_usd,
-            "pricing_basis": "PAPER ESTIMATES ONLY; no executable quotes or live gas estimates",
+            "pricing_basis": self.pricing_basis,
         }
 
 
@@ -129,6 +130,7 @@ class PaperPortfolio:
     last_reason: str = "WAITING_FOR_VERIFIED_DATA"
     last_signal_summary: str = ""
     last_sold_quantity: float | None = None
+    last_sale_proceeds: float | None = None
     last_buy_price: float | None = None
     add_count: int = 0
     realized_profit: float = 0.0
@@ -469,7 +471,18 @@ class PaperAutoEngine:
                     and price < sig.get("recent_mean_price", price)
                 )
                 if bearish:
-                    self._paper_sell(p,sale,now,price,"SPOT_DOWNTREND_EXIT")
+                    # Do not extrapolate a tiny falling candle into a profitable
+                    # sell/rebuy cycle. Require observed decline to exceed the
+                    # cost of selling and reacquiring the exact same inventory.
+                    # Emergency and breakdown exits above remain unconditional.
+                    observed_decline = min(100.0, max(
+                        -sig["momentum_60s_pct"], -sig["momentum_180s_pct"]))
+                    lower_price = price * (1 - observed_decline / 100)
+                    rebuy = self._buy_quote(asset, sale["net_proceeds"], lower_price) if lower_price > 0 else None
+                    if rebuy and rebuy["quantity"] > p.coin_quantity:
+                        self._paper_sell(p,sale,now,price,"SPOT_DOWNTREND_EXIT")
+                    else:
+                        p.last_decision,p.last_reason="HOLD","SPOT_DOWNTREND_COST_NOT_COVERED"
                 else:
                     p.last_decision,p.last_reason="HOLD","SPOT_AWAITING_DOWNTREND"
                 return
@@ -588,12 +601,25 @@ class PaperAutoEngine:
                     # entry price after estimated spread and venue friction.
                     # A separate confirmed strong breakout can still start a
                     # new LONG cycle when the rising trend resumes.
-                    roundtrip_friction_pct = (
-                        self.costs.rate + 2 * self.costs.execution_markup) * 100
-                    rebound = price < p.last_exit_price * (
-                        1 - roundtrip_friction_pct / 100)
+                    if p.last_sale_proceeds is not None and p.last_sold_quantity:
+                        proposed = self._buy_quote(asset,
+                            min(p.stable_cash,p.last_sale_proceeds),price)
+                        rebound = bool(proposed and proposed["quantity"]>p.last_sold_quantity)
+                    else:
+                        # Old replay or restored legacy history: retain the
+                        # conservative proportional friction check only if
+                        # no original sale amount is available.
+                        roundtrip_friction_pct = (
+                            self.costs.rate + 2 * self.costs.execution_markup) * 100
+                        rebound = price < p.last_exit_price * (
+                            1 - roundtrip_friction_pct / 100)
                 if rebound and p.strategy_mode == "SPOT_SHORT":
-                    proposed=self._buy_quote(asset,p.stable_cash,price)
+                    # Extra stable cash must not make an uneconomic cycle
+                    # look as if it acquired more of the previously sold coin.
+                    proceeds=p.last_sale_proceeds
+                    if proceeds is None:
+                        proceeds=p.stable_cash
+                    proposed=self._buy_quote(asset,min(p.stable_cash,proceeds),price)
                     if not proposed or (
                         p.last_sold_quantity is not None
                         and proposed["quantity"] <= p.last_sold_quantity
@@ -648,6 +674,7 @@ class PaperAutoEngine:
             p.last_exit_price = None
             p.post_exit_low = None
             p.last_sold_quantity = None
+            p.last_sale_proceeds = None
         p.last_trade_at = at
         p.trade_count += 1
         p.accumulated_buy_costs += quote["venue_fee"] + quote["network_fee"] + quote["spread_and_slippage_cost"]
@@ -666,6 +693,7 @@ class PaperAutoEngine:
         basis = p.cost_basis
         qty = p.coin_quantity
         p.last_sold_quantity=qty
+        p.last_sale_proceeds=quote["net_proceeds"]
         profit = quote["net_proceeds"] - basis
         p.stable_cash += quote["net_proceeds"]
         p.coin_quantity = 0.0

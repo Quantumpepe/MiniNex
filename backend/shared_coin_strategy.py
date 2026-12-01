@@ -51,7 +51,8 @@ def evaluate_coin_strategy(
     fills; this helper cannot access another coin's budget or position.
     """
     _parameters(asset, portfolio, at, horizon)
-    engine = PaperAutoEngine(market, rules=PaperRules(
+    from .paper_route_costs import costs_for
+    engine = PaperAutoEngine(market, costs=costs_for(asset), rules=PaperRules(
         warmup_seconds=0.0,
         min_history_samples=4,
         price_window_seconds=WINDOWS[horizon],
@@ -92,7 +93,8 @@ def exit_coin_to_stable(
                 or type(raw) not in (int, float)
                 or not math.isfinite(raw) or raw <= 0):
             return False
-        engine = PaperAutoEngine(market)
+        from .paper_route_costs import costs_for
+        engine = PaperAutoEngine(market,costs=costs_for(asset))
         quote = engine._sell_quote(asset, portfolio.coin_quantity, float(raw))
         if not quote:
             return False

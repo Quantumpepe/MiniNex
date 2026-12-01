@@ -27,7 +27,7 @@ from .native_evm_v3_quote import CHAINS
 from .shared_evm_execution import ADDRESS
 
 
-async def prepare_staged_across_bridge(client,*,asset,side,stable,wallet,wallet_id,amount_atomic):
+async def prepare_staged_across_bridge(client,*,asset,side,stable,wallet,wallet_id,amount_atomic,economic_preview=False):
     route=staged_route(asset,side,stable)
     src,dst=route["bridge_source"],route["bridge_target"]
     if type(wallet) is not str or not ADDRESS.fullmatch(wallet) or type(amount_atomic) is not int or amount_atomic<=0:
@@ -53,6 +53,22 @@ async def prepare_staged_across_bridge(client,*,asset,side,stable,wallet,wallet_
     review=inspect_staged_bridge(terms,payload["transactionRequest"],now=int(time.time()))
     terms={**terms,"quote_id":str(uuid.uuid4()),"route_sha256":review["route_sha256"],
            "unsigned_transaction":review["transaction"]}
+    if economic_preview:
+        # A future bridge leg may not yet own transit funds. Use the
+        # validated provider route's estimated gas limit and current source
+        # gas price, with an explicit allowance for two approval transactions.
+        src_url=_rpc_url(src[0])
+        chain,gas_price=await asyncio.gather(
+            _receipt_rpc(client,src_url,"eth_chainId",[],82),
+            _receipt_rpc(client,src_url,"eth_gasPrice",[],83))
+        raw=payload["transactionRequest"].get("gasLimit")
+        gas=int(raw,16) if isinstance(raw,str) and raw.startswith("0x") else int(raw)
+        if _num(chain)!=src[0] or not 0<gas<=5_000_000 or _num(gas_price)<=0:
+            raise ValueError("Current future bridge gas estimate unavailable")
+        return {"minimum_output_atomic":str(minimum_atomic),
+                "estimated_gas_atomic":str((gas+120_000)*_num(gas_price)),
+                "native_bridge_fee_atomic":str(review["native_bridge_fee_atomic"]),
+                "source_chain_id":src[0],"economic_preview":True}
     # The shared preflight is read-only, including gas estimate and finite
     # allowance candidate. This ID is only an ephemeral stage quote ID.
     preflight=await prepare_bridge_privy_request(client,terms,wallet_id=wallet_id,
@@ -68,7 +84,7 @@ async def prepare_staged_across_bridge(client,*,asset,side,stable,wallet,wallet_
             "execution_authorized":False,"can_submit":False}
 
 
-async def prepare_staged_across_local_swap(client,*,asset,side,stable,wallet,amount_atomic):
+async def prepare_staged_across_local_swap(client,*,asset,side,stable,wallet,amount_atomic,economic_preview=False):
     route=staged_route(asset,side,stable)
     src,dst=route["swap_source"],route["swap_target"]
     if type(wallet) is not str or not ADDRESS.fullmatch(wallet) or type(amount_atomic) is not int or amount_atomic<=0:
@@ -94,7 +110,7 @@ async def prepare_staged_across_local_swap(client,*,asset,side,stable,wallet,amo
         raise ValueError("Original local stablecoin precision changed")
     balance=_abi_result(balance,["uint256"])[0]
     allowance=_abi_result(allowance,["uint256"])[0]
-    if balance<amount_atomic:
+    if not economic_preview and balance<amount_atomic:
         raise ValueError("Original swap funds unavailable")
     quote_type="(address,address,uint256,uint24,uint160)"
     fees=(100,500,3000,10000)
@@ -112,9 +128,15 @@ async def prepare_staged_across_local_swap(client,*,asset,side,stable,wallet,amo
                 continue
     if not candidates:
         raise ValueError("No verified local swap liquidity")
-    expected,_,neg_fee=max(candidates)
+    expected,negative_quote_gas,neg_fee=max(candidates)
     fee=-neg_fee
     minimum=max(1,expected*9950//10000)
+    if economic_preview:
+        if _num(gas_price)<=0:
+            raise ValueError("Current local gas price unavailable")
+        return {"minimum_output_atomic":str(minimum),
+                "estimated_gas_atomic":str((-negative_quote_gas+160_000)*_num(gas_price)),
+                "native_bridge_fee_atomic":"0","source_chain_id":src[0],"economic_preview":True}
     tx=staged_local_transaction(asset,side,stable,wallet,amount_atomic,minimum,fee)
     approval=None
     if allowance<amount_atomic:

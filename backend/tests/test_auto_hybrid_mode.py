@@ -115,7 +115,13 @@ def test_auto_rebuys_after_discount_and_confirmed_recovery(asset, monkeypatch):
     p.post_exit_low=195.0
     monkeypatch.setattr(PaperAutoEngine, "_signal",
                         lambda self, name, at, price: signals(falling=False))
-    second=evaluate_coin_strategy(asset,p,OneAssetMarket(asset,196.0),1200.0,"15m")
+    shallow=evaluate_coin_strategy(asset,p,OneAssetMarket(asset,196.0),1200.0,"15m")
+    assert shallow.action=="WAIT"
+    assert p.coin_quantity==0
+    # On a roughly $100 position even a two-percent discount may not
+    # pay both transaction costs. A genuinely larger discount can.
+    p.post_exit_low=178.0
+    second=evaluate_coin_strategy(asset,p,OneAssetMarket(asset,180.0),1400.0,"15m")
     assert second.action=="PAPER_BUY"
     assert second.reason=="REBOUND"
     assert second.new_paper_trade["asset"]==asset

@@ -29,7 +29,7 @@ PAPER_START_USD=Decimal("5000.00")
 _STATE_FIELDS=(
     "stable_cash","coin_quantity","cost_basis","initial_equity","entry_price",
     "peak_price","last_exit_price","post_exit_low","last_trade_at","last_evaluated_at","last_decision",
-    "last_reason","last_signal_summary","last_sold_quantity","last_buy_price","add_count",
+    "last_reason","last_signal_summary","last_sold_quantity","last_sale_proceeds","last_buy_price","add_count",
     "realized_profit","accumulated_buy_costs",
     "accumulated_sell_costs","trade_count",
 )
@@ -68,6 +68,19 @@ def _restore(asset: str, settlement: str, state: dict, initial: Decimal) -> Pape
     if p.stable_cash<0 or p.coin_quantity<0 or p.cost_basis<0:
         raise ValueError("Invalid negative paper state")
     return p
+
+
+def _restore_last_sale_proceeds(p: PaperPortfolio, events: list[dict]) -> None:
+    """Backfill old JSON sessions from the original immutable sale event."""
+    if p.last_sale_proceeds is not None or not p.last_sold_quantity:
+        return
+    if not events or events[-1].get("kind")!="PAPER_SELL":
+        return
+    event=events[-1]
+    proceeds=event.get("net_proceeds")
+    if (event.get("asset")==p.asset and type(proceeds) in (float,int)
+            and math.isfinite(proceeds) and proceeds>0):
+        p.last_sale_proceeds=float(proceeds)
 
 
 def _reconcile_virtual_budget(p: PaperPortfolio, current: Decimal, requested: Decimal) -> bool:
@@ -227,7 +240,9 @@ def add_paper_mark_to_market(result: dict, market: Any) -> dict:
         price=float(feed["price_usdt"])
         if not math.isfinite(price) or price<=0:
             return result
-        engine=PaperAutoEngine(market)
+        from .paper_route_costs import costs_for
+        engine=PaperAutoEngine(market,costs=costs_for(asset))
+        empty["pricing_basis"]=engine.costs.pricing_basis
         sale=engine._sell_quote(asset,coin,price) if coin>engine.rules.min_coin_units else None
         if coin>engine.rules.min_coin_units and not sale:
             return result
@@ -473,6 +488,8 @@ def step_user_paper(did: str,asset: str,market: Any,now: float) -> dict:
                 # Shared market snapshot, individual portfolio. We do not connect
                 # to Privy signer or transfer any assets here.
                 p=_restore(asset,row["settlement"],row["state_json"],row["initial_demo_cash"])
+                if p.last_sale_proceeds is None and p.last_sold_quantity:
+                    _restore_last_sale_proceeds(p,_trades(cur,did,asset,limit=1))
                 p.strategy_mode=row["strategy_mode"]
                 # Apply saved percentage to this session, including on a new baseline.
                 # The session row lock prevents duplicate credits across workers.

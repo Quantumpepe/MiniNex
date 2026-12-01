@@ -327,7 +327,9 @@ async def execute_owner_evm_live_tick(
             did=did,asset=asset,side=side,stable=row["stable"],
             budget_revision=row["budget_revision"],
             amount=funding["input_amount"],client=client,now=int(current),
-            budget_usd=row["budget_usd"],session_started_at=row["started_by_owner_at"])
+            budget_usd=row["budget_usd"],session_started_at=row["started_by_owner_at"],
+            **({"ordinary_exit_review":{"mode":row["mode"],"decision":decision,
+                "maximum_input":funding["input_amount"]}} if not exiting else {}))
     if asset in _NATIVE and not _settlement_enabled():
         # Native BUY needs an onchain WITHDRAW after swap, while SELL needs
         # a prior DEPOSIT. Both require the original receipt reconciler.
@@ -381,6 +383,16 @@ async def execute_owner_evm_live_tick(
                 amount_wei=min(amount_wei,exit_wei)
             if amount_wei<=0:
                 return {"asset":asset,"state":"WAIT","reason":"NO_VERIFIED_STRATEGY_COIN_BALANCE"}
+            if asset=="ETH" and not exiting:
+                from .live_eth_route_economics import review_eth_native_sell
+                try:
+                    review=await review_eth_native_sell(
+                        did=did,stable=stable,amount_wei=amount_wei,
+                        evidence=evidence,mode=row["mode"],decision=decision,client=client)
+                except (ValueError,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                    return {"asset":asset,"state":"WAIT","reason":"LIVE_ETH_CYCLE_COST_UNVERIFIED"}
+                if review.get("allowed") is not True:
+                    return {"asset":asset,"state":"WAIT","reason":review["reason"]}
             return await submit_internal_native_evm_sell_deposit(
                 did=did,asset=asset,strategy_run_id=run,
                 signal_event_id=event,
@@ -459,10 +471,16 @@ async def execute_owner_evm_live_tick(
     # The coordinator fetches a fresh Router02 quote AND checks exact full
     # source/allowance/gas atomics once more before any budget claim/send.
     # Do not repeat the identical RPC here just to delay order execution.
+    review_context={}
+    if not exiting and asset in ("ETH","LINK","QNT","UNI","BTC","SOL","XRP","TRX"):
+        review_context={"ordinary_exit_review":{
+            "mode":row["mode"],"decision":decision,
+            "wallet":evidence["wallet_address"]}}
     return await execute_internal_evm_strategy_signal(
         did=did,asset=asset,strategy_run_id=run,
         signal_event_id=event,side=side,stable=stable,amount=amount,
         budget_revision=row["budget_revision"],client=client,
+        **review_context,
         **({"central":True} if row.get("central") is True else {}))
 
 
