@@ -459,10 +459,16 @@ async def execute_owner_evm_live_tick(
     # The coordinator fetches a fresh Router02 quote AND checks exact full
     # source/allowance/gas atomics once more before any budget claim/send.
     # Do not repeat the identical RPC here just to delay order execution.
+    review_context={}
+    if (not exiting and side=="SELL" and asset in ("LINK","QNT","UNI")
+            and row["mode"] in ("LONG","AUTO")):
+        review_context={"ordinary_exit_review":{
+            "mode":row["mode"],"decision":decision}}
     return await execute_internal_evm_strategy_signal(
         did=did,asset=asset,strategy_run_id=run,
         signal_event_id=event,side=side,stable=stable,amount=amount,
         budget_revision=row["budget_revision"],client=client,
+        **review_context,
         **({"central":True} if row.get("central") is True else {}))
 
 
