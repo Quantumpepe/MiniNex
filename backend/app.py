@@ -2361,6 +2361,30 @@ def budgets_update(
     )
 
 
+class LiveBudgetTopupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    additional_usd: StrictInt = Field(gt=0,le=9007199254740991)
+    expected_budget_usd: str = Field(min_length=1,max_length=48)
+    expected_revision: StrictInt = Field(gt=0,lt=2000000000)
+
+
+@app.get("/api/live/budget/{asset}")
+def live_budget_topup_status(asset: str,authorization: str | None=Header(default=None)):
+    did=verify_privy_bearer(authorization)["user_id"]
+    from .live_budget_topup import access
+    return JSONResponse(access(did,asset),headers={"Cache-Control":"private, no-store"})
+
+
+@app.post("/api/live/budget/{asset}/add")
+def live_budget_topup_add(asset: str,body: LiveBudgetTopupRequest,
+                          authorization: str | None=Header(default=None)):
+    did=verify_privy_bearer(authorization)["user_id"]
+    from .live_budget_topup import access
+    return JSONResponse(access(did,asset,additional_usd=body.additional_usd,
+        expected_budget_usd=body.expected_budget_usd,expected_revision=body.expected_revision),
+        headers={"Cache-Control":"private, no-store"})
+
+
 class IndependentCoinPreferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # The user chooses the capital; only positive JSON-safe integers are valid.

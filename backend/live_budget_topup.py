@@ -72,14 +72,14 @@ def _locked(cur,did,asset):
     return grant,cur.fetchone()
 
 def _view(cur,did,asset,grant,session):
-    if not session or session["status"] not in ("ACTIVE","PAUSED"):
+    if not session or session["status"] not in ("ACTIVE","PAUSED","EXIT_PENDING"):
         return {"asset":asset,"status":"NOT_AVAILABLE"}
     pending=_pending(cur,did,asset)
     if pending:
         return {"asset":asset,"status":"APPROVAL_REQUIRED","stable":session["stable"],
                 "budget_usd":str(pending["previous_budget"]),"target_budget_usd":str(pending["target_budget"]),
                 "target_revision":pending["target_revision"]}
-    if (not grant or grant["status"]!="GRANT_VERIFIED"
+    if (session["status"]=="EXIT_PENDING" or not grant or grant["status"]!="GRANT_VERIFIED"
             or grant["wallet_address"]!=session["wallet_address"]
             or grant["revisions_json"].get(asset)!=session["budget_revision"]
             or grant["scopes_json"].get(asset,{}).get("stable")!=session["stable"]):
@@ -137,7 +137,7 @@ def finish_locked(cur,*,did,claim):
     scope=claim["target_scopes_json"][asset]
     cur.execute("""UPDATE mininex_live_evm_auto_sessions SET budget_revision=%s,updated_at=now()
         WHERE privy_did=%s AND asset=%s AND budget_revision=%s AND stable=%s
-        AND wallet_address=%s AND status IN ('ACTIVE','PAUSED') RETURNING status""",
+        AND wallet_address=%s AND status IN ('ACTIVE','PAUSED','EXIT_PENDING') RETURNING status""",
         (revision,did,asset,pending["old_revision"],scope["stable"],claim["wallet_address"]))
     # If the owner explicitly stopped/exited in the meantime, never restart.
     cur.fetchone()
