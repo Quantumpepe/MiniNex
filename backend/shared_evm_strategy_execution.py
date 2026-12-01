@@ -151,7 +151,8 @@ async def execute_internal_evm_strategy_signal(
 
     report=None
     if ordinary_exit_review is not None:
-        if (side!="SELL" or asset not in ("LINK","QNT","UNI")
+        if ((side!="SELL" and ordinary_exit_review.get("mode")!="SPOT_SHORT")
+                or asset not in ("LINK","QNT","UNI")
                 or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
                 or type(ordinary_exit_review.get("decision")) is not dict):
             raise ValueError("Invalid direct-token strategy review context")
@@ -163,27 +164,38 @@ async def execute_internal_evm_strategy_signal(
         except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
             return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
 
-    prepared=await prepare_owner_evm_swap(
-        did,asset=asset,side=side,stable=stable,amount=amount)
-    quote_sha=_fingerprint_prepared_quote(prepared)
-    rates=await fetch_evm_policy_reference_rates(asset,stable)
-    amount_usd=verified_evm_quote_usd_notional(
-        prepared=prepared,asset=asset,side=side,stable=stable,
-        amount=amount,prices=rates,now=int(time.time()))
-    if ordinary_exit_review is not None:
-        from .live_direct_token_exit_review import review_direct_token_exit
-        try:
-            review=await review_direct_token_exit(
-                report=report,prepared=prepared,asset=asset,stable=stable,
-                amount=amount,rates=rates,mode=ordinary_exit_review["mode"],
-                decision=ordinary_exit_review["decision"],client=client)
-            if review.get("allow_ordinary_sell") is not True:
-                return {"asset":asset,"state":"WAIT","reason":review["reason"]}
-            # Revalidate the same quote after the cost review, before reserving.
-            if _fingerprint_prepared_quote(prepared)!=quote_sha:
-                raise ValueError("Reviewed quote changed")
-        except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
-            return {"asset":asset,"state":"WAIT","reason":"LIVE_EXIT_COST_UNVERIFIED"}
+    for attempt in range(2):
+        prepared=await prepare_owner_evm_swap(
+            did,asset=asset,side=side,stable=stable,amount=amount)
+        quote_sha=_fingerprint_prepared_quote(prepared)
+        rates=await fetch_evm_policy_reference_rates(asset,stable)
+        amount_usd=verified_evm_quote_usd_notional(
+            prepared=prepared,asset=asset,side=side,stable=stable,
+            amount=amount,prices=rates,now=int(time.time()))
+        if ordinary_exit_review is not None:
+            from .live_direct_token_exit_review import review_direct_token_exit, review_direct_token_rebuy
+            try:
+                if side=="SELL":
+                    review=await review_direct_token_exit(
+                        report=report,prepared=prepared,asset=asset,stable=stable,
+                        amount=amount,rates=rates,mode=ordinary_exit_review["mode"],
+                        decision=ordinary_exit_review["decision"],client=client)
+                    if review.get("allow_ordinary_sell") is not True:
+                        return {"asset":asset,"state":"WAIT","reason":review["reason"]}
+                else:
+                    review=await review_direct_token_rebuy(
+                        report=report,prepared=prepared,asset=asset,stable=stable,
+                        amount=amount,rates=rates,client=client)
+                    if review.get("allowed") is not True:
+                        if attempt==0 and review.get("resize"):
+                            amount=review["resize"]
+                            continue
+                        return {"asset":asset,"state":"WAIT","reason":review["reason"]}
+                if _fingerprint_prepared_quote(prepared)!=quote_sha:
+                    raise ValueError("Reviewed quote changed")
+            except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                return {"asset":asset,"state":"WAIT","reason":"LIVE_EXIT_COST_UNVERIFIED" if side=="SELL" else "LIVE_REBUY_COST_UNVERIFIED"}
+        break
     funding={}
     if side=="BUY" and asset in ("ETH","LINK","QNT","UNI","BTC","XRP","SOL","TRX"):
         try:
