@@ -84,6 +84,8 @@ def save_live_btc_limits(privy_did: str, *, capital: str, order: str,
                            max_daily_turnover_usd=%s,trading_paused=TRUE,
                            revision=revision+1,updated_at=now()
                        WHERE privy_did=%s AND revision=%s
+                         AND NOT EXISTS (SELECT 1 FROM mininex_live_budget_topups t
+                           WHERE t.privy_did=mininex_live_btc_limits.privy_did AND t.asset='BTC')
                        RETURNING planned_capital_usd,max_order_usd,
                                  max_daily_turnover_usd,revision,trading_paused""",
                     (cap,each,turnover,did,revision),

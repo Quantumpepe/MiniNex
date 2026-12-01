@@ -116,6 +116,9 @@ def save_coin_preference(privy_did: str, asset: str, *,
                            SET budget_usd=%s,mode=%s,stable=%s,horizon=%s,
                                revision=revision+1,updated_at=now()
                            WHERE privy_did=%s AND asset=%s AND revision=%s
+                             AND NOT EXISTS (SELECT 1 FROM mininex_live_budget_topups t
+                                 WHERE t.privy_did=mininex_extra_coin_preferences.privy_did
+                                   AND t.asset=mininex_extra_coin_preferences.asset)
                            RETURNING revision""",
                         (budget_usd, mode, stable, horizon,
                          did, asset, expected_revision),
