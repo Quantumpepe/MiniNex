@@ -3,10 +3,12 @@
 Read-only; no wallet signatures or budget reservation. Supports the direct
 LINK/QNT/UNI Router02 route. Do not use this for bridge or native cycles.
 """
-from decimal import Decimal
+import asyncio
+from decimal import Decimal, ROUND_CEILING
 import time
 
-from .eth_router02_live_quote import _rpc
+from .eth_router02_live_quote import _rpc, _single_v3_quote, _ALLOWED_FEES, _USD_BPS_SLIPPAGE
+from .shared_evm_swap_receipts import _pair
 from .live_strategy_economics import full_position_fifo_cost, review_ordinary_live_sell
 from .shared_evm_policy_reference_rates import _price
 
@@ -24,8 +26,8 @@ def _rpc_positive_hex(value):
 
 def review_direct_token_quote(*, report, prepared, asset, stable, amount,
                               rates, now, gas_units, gas_price_wei,
-                              mode, decision):
-    if asset not in ASSETS or mode not in ("LONG", "AUTO"):
+                              mode, decision, rebuy_input_atomic=None, rebuy_gas_units=None):
+    if asset not in ASSETS or mode not in ("LONG", "AUTO", "SPOT_SHORT"):
         raise ValueError("Unsupported direct-token exit review")
     if (prepared.get("asset") != asset or prepared.get("side") != "SELL"
             or prepared.get("stable") != stable or prepared.get("input_amount") != amount
@@ -58,9 +60,20 @@ def review_direct_token_quote(*, report, prepared, asset, stable, amount,
     # Current exact-transaction gas estimate plus a conservative 25% margin.
     # This is a prospective estimate, not a guaranteed final network fee.
     fee = Decimal(gas_units*gas_price_wei).scaleb(-18)*Decimal("1.25")*_price(rates,"ETH",now)
+    rebuy={}
+    if mode=="SPOT_SHORT":
+        if (type(rebuy_input_atomic) is not int or rebuy_input_atomic<=0
+                or type(rebuy_gas_units) is not int or not 0<rebuy_gas_units<=5_000_000):
+            raise ValueError("Missing executable reverse-route cost estimate")
+        if not (decision["m60"]<0 and decision["m180"]<0):
+            return {"allow_ordinary_sell":False,"reason":"SPOT_AWAITING_DOWNTREND","realized":False}
+        decline=max(-Decimal(str(decision["m60"])), -Decimal(str(decision["m180"])))
+        rebuy={"current_rebuy_cost_usd":Decimal(rebuy_input_atomic).scaleb(-6)*_price(rates,stable,now),
+               "rebuy_execution_cost_usd":Decimal(rebuy_gas_units*gas_price_wei).scaleb(-18)*Decimal("1.25")*_price(rates,"ETH",now),
+               "observed_decline_pct":decline}
     return review_ordinary_live_sell(mode=mode, fifo_cost_usd=basis,
         minimum_proceeds_usd=minimum*_price(rates,stable,now),
-        sell_execution_cost_usd=fee)
+        sell_execution_cost_usd=fee, **rebuy)
 
 
 async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
@@ -73,7 +86,37 @@ async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
         raise ValueError("Unexpected gas estimate chain")
     gas=await _rpc(client,method="eth_estimateGas",params=[request],req_id=922)
     price=await _rpc(client,method="eth_gasPrice",params=[],req_id=923)
+    rebuy={}
+    if mode=="SPOT_SHORT":
+        # A read-only on-chain reverse quote, no balance/approval required:
+        # the proceeds from the prospective sale are not yet in the wallet.
+        pair=_pair(asset,stable,"BUY")
+        target=int(Decimal(amount).scaleb(18))
+        now=int(time.time())
+        initial=int((Decimal(amount)*_price(rates,asset,now)/_price(rates,stable,now)
+                     *10**6).to_integral_value(rounding=ROUND_CEILING))
+        candidate=max(1,initial)
+        for _ in range(3):
+            options=await asyncio.gather(*(
+                _single_v3_quote(client,pair["source_token"],pair["output_token"],candidate,tier)
+                for tier in _ALLOWED_FEES),return_exceptions=True)
+            valid=[x for x in options if type(x) is tuple and x[1]>0]
+            if not valid:
+                raise ValueError("Reverse route liquidity unavailable")
+            _,output,quote_gas=max(valid,key=lambda x:(x[1],-x[2]))
+            guaranteed=output*(10_000-_USD_BPS_SLIPPAGE)//10_000
+            if guaranteed>=target:
+                # Quoter gas excludes some router overhead; add explicit
+                # conservative router/approval allowance, not a real fee.
+                rebuy={"rebuy_input_atomic":candidate,
+                       "rebuy_gas_units":quote_gas+100_000}
+                break
+            if guaranteed<=0:
+                raise ValueError("Reverse route output unavailable")
+            candidate=(candidate*target+guaranteed-1)//guaranteed+1
+        if not rebuy:
+            raise ValueError("Reverse quote cannot cover sold inventory")
     return review_direct_token_quote(report=report,prepared=prepared,asset=asset,
         stable=stable,amount=amount,rates=rates,now=int(time.time()),
         gas_units=_rpc_positive_hex(gas),gas_price_wei=_rpc_positive_hex(price),
-        mode=mode,decision=decision)
+        mode=mode,decision=decision,**rebuy)
