@@ -88,7 +88,10 @@ def test_reentry_uses_only_previous_sale_not_other_wallet_cash(monkeypatch):
         "sale_stable_quantity":"98","sale_proceeds_after_sell_costs_usd":"96.5",
     }]
     tx=args["prepared"]["unsigned_transaction"]
+    tx.update({"from":WALLET,"to":"0x"+"cd"*20,"value":"0x0"})
+    args["prepared"]["side"]="BUY"
     def quote(amount,output):
+        args["prepared"]["input_amount"]=amount
         words=[0,0,0,0,int(Decimal(amount)*10**6),
                int(Decimal(output)*10**18),0]
         tx["data"]="0x04e45aaf"+"".join(f"{w:064x}" for w in words)
