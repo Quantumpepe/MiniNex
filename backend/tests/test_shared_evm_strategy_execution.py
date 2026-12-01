@@ -281,3 +281,42 @@ def test_missing_fresh_usd_rate_cannot_reserve_or_send(monkeypatch):
         asyncio.run(execute("LINK"))
     assert actions==["onchain_quote","quote_digest",
                      "reference_prices","bad_reference"]
+
+
+@pytest.mark.parametrize("mode",["LONG","AUTO","SPOT_SHORT"])
+def test_live_sell_waits_before_reserve_and_signing_if_costs_not_covered(monkeypatch,mode):
+    import backend.live_direct_token_exit_review as economics
+    import backend.shared_evm_token_net_reconciliation as history
+    actions=[]
+    quote={"asset":"LINK"}
+    async def report(**kwargs):
+        actions.append("history")
+        return {"verified":True}
+    async def prepare(*args,**kwargs):
+        actions.append("quote")
+        return quote
+    async def prices(*args):
+        return {}
+    async def review(**kwargs):
+        actions.append("cost_review")
+        assert kwargs["prepared"] is quote
+        assert kwargs["mode"]==mode
+        return {"allow_ordinary_sell":False,"reason":"NET_EXIT_NOT_PROFITABLE"}
+    def forbidden(**kwargs):
+        pytest.fail("Rejected strategy must not reserve funds or sign")
+    monkeypatch.setattr(history,"read_owner_erc20_verified_realized_net",report)
+    monkeypatch.setattr(economics,"review_direct_token_exit",review)
+    monkeypatch.setattr(run,"prepare_owner_evm_swap",prepare)
+    monkeypatch.setattr(run,"_fingerprint_prepared_quote",lambda p:SHA)
+    monkeypatch.setattr(run,"fetch_evm_policy_reference_rates",prices)
+    monkeypatch.setattr(run,"verified_evm_quote_usd_notional",lambda **kw:"100")
+    monkeypatch.setattr(run,"reserve_internal_evm_coin_budget",forbidden)
+    monkeypatch.setattr(run,"submit_internal_privy_evm_order",forbidden)
+    async def call():
+        async with httpx.AsyncClient() as client:
+            return await run.execute_internal_evm_strategy_signal(
+                did=DID,asset="LINK",strategy_run_id=RUN,signal_event_id=EVENT,
+                side="SELL",stable="USDC",amount="10",budget_revision=3,
+                client=client,ordinary_exit_review={"mode":mode,"decision":{}})
+    assert asyncio.run(call())["state"]=="WAIT"
+    assert actions==["history","quote","cost_review"]
