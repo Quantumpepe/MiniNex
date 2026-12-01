@@ -600,10 +600,18 @@ class PaperAutoEngine:
                     # entry price after estimated spread and venue friction.
                     # A separate confirmed strong breakout can still start a
                     # new LONG cycle when the rising trend resumes.
-                    roundtrip_friction_pct = (
-                        self.costs.rate + 2 * self.costs.execution_markup) * 100
-                    rebound = price < p.last_exit_price * (
-                        1 - roundtrip_friction_pct / 100)
+                    if p.last_sale_proceeds is not None and p.last_sold_quantity:
+                        proposed = self._buy_quote(asset,
+                            min(p.stable_cash,p.last_sale_proceeds),price)
+                        rebound = bool(proposed and proposed["quantity"]>p.last_sold_quantity)
+                    else:
+                        # Old replay or restored legacy history: retain the
+                        # conservative proportional friction check only if
+                        # no original sale amount is available.
+                        roundtrip_friction_pct = (
+                            self.costs.rate + 2 * self.costs.execution_markup) * 100
+                        rebound = price < p.last_exit_price * (
+                            1 - roundtrip_friction_pct / 100)
                 if rebound and p.strategy_mode == "SPOT_SHORT":
                     # Extra stable cash must not make an uneconomic cycle
                     # look as if it acquired more of the previously sold coin.
