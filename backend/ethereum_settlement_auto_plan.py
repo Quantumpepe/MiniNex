@@ -63,7 +63,7 @@ async def read_cross_evm_funding(did,asset,stable,client):
 
 
 async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revision,
-        amount,client,now,budget_usd=None,session_started_at=None,allow_resize=True):
+        amount,client,now,budget_usd=None,session_started_at=None,allow_resize=True,ordinary_exit_review=None):
     """Prepare exact route for a server-originated signal; old consent is
     audited but never treated as the new policy's signing permission.
 
@@ -89,7 +89,8 @@ async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revisi
         from .ethereum_stargate_staged_worker import start_avax_staged_order
         return await start_avax_staged_order(did=did,side=side,stable=stable,
             budget_revision=budget_revision,amount=amount,client=client,budget_usd=budget_usd,record=record,
-            session_started_at=session_started_at,signal_time=now)
+            session_started_at=session_started_at,signal_time=now,
+            **({"ordinary_exit_review":ordinary_exit_review} if ordinary_exit_review is not None else {}))
     from .ethereum_across_staged_plan import STAGED_ACROSS_POLICY,STAGED_ACROSS_ASSETS
     if asset in STAGED_ACROSS_ASSETS and record.get("scope",{}).get("settlement_policy")==STAGED_ACROSS_POLICY:
         if session_started_at is None:
@@ -97,7 +98,8 @@ async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revisi
         from .ethereum_across_staged_worker import start_across_staged_order
         return await start_across_staged_order(did=did,asset=asset,side=side,stable=stable,
             budget_revision=budget_revision,amount=amount,client=client,budget_usd=budget_usd,
-            session_started_at=session_started_at,signal_time=now)
+            session_started_at=session_started_at,signal_time=now,
+            **({"ordinary_exit_review":ordinary_exit_review} if ordinary_exit_review is not None else {}))
     from .shared_evm_consolidated_wallet_policy import DIRECT_SETTLEMENT_POLICY
     direct_scope=record.get("scope",{}).get("settlement_policy")==DIRECT_SETTLEMENT_POLICY
     quote=await get_ethereum_cross_evm_quote(did,route["source_asset"],route["destination_asset"],amount,
@@ -123,6 +125,22 @@ async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revisi
             submit_direct_bridge_approval_once)
         check_direct_bridge_scope(persisted,record,now=int(time.time()))
         evidence=None; gas_usd=None; stable_usd=None; position_usd=None
+        economics=None
+        if ordinary_exit_review is not None:
+            from .live_cross_route_economics import review_cross_strategy_route
+            economics=await review_cross_strategy_route(
+                did=did,client=client,record=record,asset=asset,side=side,stable=stable,
+                atomic=int(persisted["input_atomic"]),mode=ordinary_exit_review["mode"],
+                decision=ordinary_exit_review["decision"],
+                maximum_input=ordinary_exit_review["maximum_input"],staged=False,
+                prepared=(persisted,plan))
+            if economics.get("allowed") is not True:
+                if side=="BUY" and allow_resize and economics.get("resize"):
+                    return await prepare_cross_evm_auto_candidate(did=did,asset=asset,side=side,stable=stable,
+                        budget_revision=budget_revision,amount=economics["resize"],client=client,now=now,
+                        budget_usd=budget_usd,session_started_at=session_started_at,allow_resize=False,
+                        ordinary_exit_review=ordinary_exit_review)
+                return {"asset":asset,"state":"WAIT","reason":economics["reason"],"can_submit":False}
         if side=="BUY":
             evidence=await read_cross_evm_funding(did,asset,stable,client)
             price_now=int(time.time())
@@ -131,6 +149,8 @@ async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revisi
             with localcontext() as ctx:
                 ctx.prec=100
                 gas_usd=Decimal(plan["estimated_gas_atomic"]).scaleb(-18)*_price(prices,"ETH",price_now)
+                if economics is not None:
+                    gas_usd=Decimal(economics["estimated_complete_route_cost_usd"])
                 position_usd=Decimal(evidence["coin_atomic"]).scaleb(-18)*_price(prices,asset,price_now)
             pending=await asyncio.to_thread(read_pending_ethereum_funding,did,asset=asset,stable=stable,stable_usd=stable_usd)
             available=ethereum_buy_amount(budget_usd=budget_usd,position_usd=position_usd,
@@ -141,7 +161,8 @@ async def prepare_cross_evm_auto_candidate(*,did,asset,side,stable,budget_revisi
                 if allow_resize and int(available["input_atomic"])>0:
                     return await prepare_cross_evm_auto_candidate(did=did,asset=asset,side=side,stable=stable,
                         budget_revision=budget_revision,amount=available["input_amount"],client=client,now=now,
-                        budget_usd=budget_usd,session_started_at=session_started_at,allow_resize=False)
+                        budget_usd=budget_usd,session_started_at=session_started_at,allow_resize=False,
+                        **({"ordinary_exit_review":ordinary_exit_review} if ordinary_exit_review is not None else {}))
                 return {"asset":asset,"state":"WAIT","reason":"COIN_BUDGET_INCLUDES_SOURCE_GAS","can_submit":False}
         submit=submit_direct_bridge_approval_once if plan.get("manual_approval") else submit_direct_bridge_once
         return await submit(did=did,quote=persisted,record=record,plan=plan,
