@@ -324,8 +324,9 @@ def test_native_buy_submits_real_swap_only_with_unwrap_worker_enabled(
 
 
 @pytest.mark.parametrize("asset",["ETH"])
+@pytest.mark.parametrize("economic_allowed",[True,False])
 def test_native_sell_starts_one_owner_deposit_from_actual_native_wallet(
-    monkeypatch,asset
+    monkeypatch,asset,economic_allowed
 ):
     monkeypatch.setenv("MININEX_EVM_PASSIVE_SETTLEMENT_ENABLED","explicit-readonly")
     monkeypatch.setenv("DATABASE_URL","postgresql://example.invalid/test")
@@ -350,14 +351,25 @@ def test_native_sell_starts_one_owner_deposit_from_actual_native_wallet(
     monkeypatch.setattr(worker,"check_evm_source_allowance",zero_wrapped)
     monkeypatch.setattr(worker,"prepare_original_native_sell_amount",amount)
     monkeypatch.setattr(worker,"submit_internal_native_evm_sell_deposit",deposit)
+    from backend import live_eth_route_economics
+    async def review(**kw):
+        actions.append("complete_cycle_cost")
+        assert kw["amount_wei"]==5*10**17
+        return {"allowed":economic_allowed,"reason":"NET_EXIT_NOT_PROFITABLE"}
+    monkeypatch.setattr(live_eth_route_economics,"review_eth_native_sell",review)
     async def tick():
         async with httpx.AsyncClient() as client:
             return await worker.execute_owner_evm_live_tick(
                 dict(session(asset),central=True),market=object(),client=client,now=10000)
     result=asyncio.run(tick())
-    assert result["state"]=="SUBMITTED"
-    assert actions==["verified_market","native_wallet_probe",
-                     "native_gas_and_policy","single_native_deposit"]
+    expected=["verified_market","native_wallet_probe","native_gas_and_policy","complete_cycle_cost"]
+    if economic_allowed:
+        assert result["state"]=="SUBMITTED"
+        expected.append("single_native_deposit")
+    else:
+        assert result["state"]=="WAIT"
+        assert result["reason"]=="NET_EXIT_NOT_PROFITABLE"
+    assert actions==expected
 
 
 @pytest.mark.parametrize("asset",["ETH"])
