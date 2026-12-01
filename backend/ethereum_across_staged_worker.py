@@ -99,7 +99,7 @@ async def advance_across_order(did,*,row,client):
 
 
 async def start_across_staged_order(*,did,asset,side,stable,budget_revision,amount,client,
-        budget_usd,session_started_at,signal_time):
+        budget_usd,session_started_at,signal_time,ordinary_exit_review=None):
     from .ethereum_settlement_auto_plan import read_cross_evm_funding
     from .ethereum_settlement_funding import read_pending_ethereum_funding
     from .ethereum_settlement_plan import ethereum_buy_amount
@@ -115,6 +115,17 @@ async def start_across_staged_order(*,did,asset,side,stable,budget_revision,amou
     order={"asset":asset,"side":side,"stable":stable,"stage":1,"original_input_atomic":selected,
            "remaining_atomic":0,"scope_json":record["scope"]}
     prepared=await _prepare(client,order,record)
+    async def economics():
+        from .live_cross_route_economics import review_cross_strategy_route
+        return await review_cross_strategy_route(
+            did=did,client=client,record=record,asset=asset,side=side,stable=stable,
+            atomic=selected,mode=ordinary_exit_review["mode"],
+            decision=ordinary_exit_review["decision"],
+            maximum_input=ordinary_exit_review["maximum_input"],staged=True,prepared=prepared)
+    if side=="SELL" and ordinary_exit_review is not None:
+        review=await economics()
+        if review.get("allowed") is not True:
+            return {"asset":asset,"state":"WAIT","reason":review["reason"]}
     position=rate=cost=None
     if side=="BUY":
         evidence=await read_cross_evm_funding(did,asset,stable,client)
@@ -126,19 +137,27 @@ async def start_across_staged_order(*,did,asset,side,stable,budget_revision,amou
         native_price=_price(prices,"ETH",now)
         position=Decimal(evidence["coin_atomic"]).scaleb(-18)*_price(prices,asset,now)
         pending=await asyncio.to_thread(read_pending_ethereum_funding,did,asset=asset,stable=stable,stable_usd=rate)
-        for attempt in range(2):
+        attempts=3 if ordinary_exit_review is not None else 2
+        for attempt in range(attempts):
+            review=await economics() if ordinary_exit_review is not None else None
+            if review is not None and review.get("allowed") is not True and not review.get("resize"):
+                return {"asset":asset,"state":"WAIT","reason":review["reason"]}
             preflight=prepared["preflight"]
             with localcontext() as ctx:
                 ctx.prec=100
                 cost=Decimal(int(preflight["estimated_gas_atomic"])+int(preflight["native_bridge_fee_atomic"])).scaleb(-18)*native_price
+                if review is not None:
+                    cost=Decimal(review["estimated_complete_route_cost_usd"])
                 available=ethereum_buy_amount(budget_usd=budget_usd,position_usd=position,
                     pending_coin_usd=pending["pending_coin_usd"],
                     wallet_stable_atomic=min(int(evidence["stable_atomic"]),int(preflight["verified_source_balance_atomic"])),
                     pending_wallet_stable_atomic=pending["pending_wallet_stable_atomic"],stable_usd=rate,estimated_cost_usd=cost)
             resized=min(selected,int(available["input_atomic"]))
-            if resized==selected:
+            if review is not None and review.get("resize"):
+                resized=min(resized,int(Decimal(review["resize"]).scaleb(6)))
+            if resized==selected and (review is None or review.get("allowed") is True):
                 break
-            if resized<=0 or attempt==1:
+            if resized<=0 or attempt==attempts-1:
                 return {"asset":asset,"state":"WAIT","reason":"COIN_BUDGET_INCLUDES_BRIDGE_COST"}
             selected=resized
             order["original_input_atomic"]=selected
