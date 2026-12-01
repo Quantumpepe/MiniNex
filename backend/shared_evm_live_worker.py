@@ -461,7 +461,7 @@ async def execute_owner_evm_live_tick(
     # Do not repeat the identical RPC here just to delay order execution.
     review_context={}
     if (not exiting and side=="SELL" and asset in ("LINK","QNT","UNI")
-            and row["mode"] in ("LONG","AUTO")):
+            and row["mode"] in ("LONG","AUTO","SPOT_SHORT")):
         review_context={"ordinary_exit_review":{
             "mode":row["mode"],"decision":decision}}
     return await execute_internal_evm_strategy_signal(
