@@ -223,6 +223,17 @@ def reconcile_verified_evm_fifo_net(evidence: object) -> dict:
             "closed_trades": closes,
             "remaining_fifo_units": format(
                 sum((lot[0] for lot in lots), Decimal(0)), "f"),
+            # Remaining verified acquisition costs, after all historical
+            # partial closes. Keep these separate from any prospective
+            # SELL quote; future gas and proceeds are not finalized costs.
+            "remaining_fifo_acquisition_usd": _quantized(
+                sum((lot[1] for lot in lots), Decimal(0)), cost=True),
+            "remaining_fifo_buy_network_usd": _quantized(
+                sum((lot[2] for lot in lots), Decimal(0)), cost=True),
+            "remaining_fifo_buy_conversion_usd": _quantized(
+                sum((lot[3] for lot in lots), Decimal(0)), cost=True),
+            "remaining_fifo_total_cost_usd": _quantized(
+                sum((lot[1]+lot[2]+lot[3] for lot in lots), Decimal(0)), cost=True),
             "fee_assessed": False,
             "fee_paid_onchain": False,
             "automatic_fee_activated": False,
