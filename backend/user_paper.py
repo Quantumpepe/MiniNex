@@ -29,7 +29,7 @@ PAPER_START_USD=Decimal("5000.00")
 _STATE_FIELDS=(
     "stable_cash","coin_quantity","cost_basis","initial_equity","entry_price",
     "peak_price","last_exit_price","post_exit_low","last_trade_at","last_evaluated_at","last_decision",
-    "last_reason","last_signal_summary","last_sold_quantity","last_buy_price","add_count",
+    "last_reason","last_signal_summary","last_sold_quantity","last_sale_proceeds","last_buy_price","add_count",
     "realized_profit","accumulated_buy_costs",
     "accumulated_sell_costs","trade_count",
 )
