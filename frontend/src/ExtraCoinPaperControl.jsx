@@ -1,6 +1,7 @@
 import {formatMoney,formatSigned as formatDisplaySigned} from './data.js';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {API_BASE} from './data.js';
+import BudgetTopup,{paperTopup} from './BudgetTopup.jsx';
 import {validExtraPaperState,extraPaperCanStart,liveOwnerSessionPath,
   validLiveOwnerSession,liveOwnerCounters} from './extraPaperRules.js';
 
@@ -207,6 +208,15 @@ export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
           <strong>{hours}h {mins}m</strong></div>
       </div>
       
+      <BudgetTopup asset={asset} budget={data.budget_usd} enabled={enabled} busy={busy} lang={document.documentElement.lang}
+        onAdd={async(extra,budget)=>{
+          if(busyRef.current)throw Error('Command in progress');
+          busyRef.current=true;setBusy(true);mutationRef.current++;
+          try{
+            const result=await paperTopup({asset,extra,budget,getAccessToken});
+            setData(result);
+          }finally{busyRef.current=false;setBusy(false);}
+        }}/>
       {data.history_coverage&&<p className="privy-wallet-description"
         role="status">
         {t.extraPaperHistoryCoverage}: {

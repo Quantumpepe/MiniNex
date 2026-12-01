@@ -2,6 +2,7 @@ import React, {useCallback,useEffect,useState} from 'react';
 import {usePrivy} from '@privy-io/react-auth';
 import {API_BASE,formatTimestamp,formatNumber,formatSigned,formatMoney} from './data.js';
 import {PRIVY_APP_ID} from './privyConfig.js';
+import BudgetTopup,{paperTopup} from './BudgetTopup.jsx';
 
 const ASSETS=['BTC','ETH'];
 const empty={status:'NOT_STARTED',paper_only:true,trades:[]};
@@ -146,6 +147,14 @@ function PersonalDemo({t,lang,paperAvailable=true}) {
         </>}
         <div className="balance-line"><span>{t.personalDemoTrades}</span><b>{position.trade_count||0}</b></div>
       </div>}
+      {hasVirtualBudget&&['ACTIVE','PAUSED'].includes(current.status)&&
+        <BudgetTopup asset={asset} budget={initialBudget} lang={lang} enabled={authenticated} busy={busy}
+          onAdd={async(extra,budget)=>{
+            setBusy(true);
+            try{const result=await paperTopup({asset,extra,budget,getAccessToken});
+              setData(old=>({...old,[asset]:result}));}
+            finally{setBusy(false);}
+          }}/>}
       <div className="personal-paper-controls">
         {current.status==='NOT_STARTED'&&<button type="button" disabled={busy||status==='loading'}
           onClick={()=>command('start')}>{t.personalDemoStart}</button>}
