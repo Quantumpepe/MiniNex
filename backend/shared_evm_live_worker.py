@@ -381,6 +381,16 @@ async def execute_owner_evm_live_tick(
                 amount_wei=min(amount_wei,exit_wei)
             if amount_wei<=0:
                 return {"asset":asset,"state":"WAIT","reason":"NO_VERIFIED_STRATEGY_COIN_BALANCE"}
+            if asset=="ETH" and not exiting:
+                from .live_eth_route_economics import review_eth_native_sell
+                try:
+                    review=await review_eth_native_sell(
+                        did=did,stable=stable,amount_wei=amount_wei,
+                        evidence=evidence,mode=row["mode"],decision=decision,client=client)
+                except (ValueError,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                    return {"asset":asset,"state":"WAIT","reason":"LIVE_ETH_CYCLE_COST_UNVERIFIED"}
+                if review.get("allowed") is not True:
+                    return {"asset":asset,"state":"WAIT","reason":review["reason"]}
             return await submit_internal_native_evm_sell_deposit(
                 did=did,asset=asset,strategy_run_id=run,
                 signal_event_id=event,
@@ -460,7 +470,7 @@ async def execute_owner_evm_live_tick(
     # source/allowance/gas atomics once more before any budget claim/send.
     # Do not repeat the identical RPC here just to delay order execution.
     review_context={}
-    if not exiting and asset in ("LINK","QNT","UNI","BTC","SOL","XRP","TRX"):
+    if not exiting and asset in ("ETH","LINK","QNT","UNI","BTC","SOL","XRP","TRX"):
         review_context={"ordinary_exit_review":{
             "mode":row["mode"],"decision":decision,
             "wallet":evidence["wallet_address"]}}
