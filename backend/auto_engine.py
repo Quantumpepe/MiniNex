@@ -129,6 +129,7 @@ class PaperPortfolio:
     last_reason: str = "WAITING_FOR_VERIFIED_DATA"
     last_signal_summary: str = ""
     last_sold_quantity: float | None = None
+    last_sale_proceeds: float | None = None
     last_buy_price: float | None = None
     add_count: int = 0
     realized_profit: float = 0.0
@@ -604,7 +605,12 @@ class PaperAutoEngine:
                     rebound = price < p.last_exit_price * (
                         1 - roundtrip_friction_pct / 100)
                 if rebound and p.strategy_mode == "SPOT_SHORT":
-                    proposed=self._buy_quote(asset,p.stable_cash,price)
+                    # Extra stable cash must not make an uneconomic cycle
+                    # look as if it acquired more of the previously sold coin.
+                    proceeds=p.last_sale_proceeds
+                    if proceeds is None:
+                        proceeds=p.stable_cash
+                    proposed=self._buy_quote(asset,min(p.stable_cash,proceeds),price)
                     if not proposed or (
                         p.last_sold_quantity is not None
                         and proposed["quantity"] <= p.last_sold_quantity
@@ -659,6 +665,7 @@ class PaperAutoEngine:
             p.last_exit_price = None
             p.post_exit_low = None
             p.last_sold_quantity = None
+            p.last_sale_proceeds = None
         p.last_trade_at = at
         p.trade_count += 1
         p.accumulated_buy_costs += quote["venue_fee"] + quote["network_fee"] + quote["spread_and_slippage_cost"]
@@ -677,6 +684,7 @@ class PaperAutoEngine:
         basis = p.cost_basis
         qty = p.coin_quantity
         p.last_sold_quantity=qty
+        p.last_sale_proceeds=quote["net_proceeds"]
         profit = quote["net_proceeds"] - basis
         p.stable_cash += quote["net_proceeds"]
         p.coin_quantity = 0.0
