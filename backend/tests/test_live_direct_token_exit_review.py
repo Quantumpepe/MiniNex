@@ -103,3 +103,27 @@ def test_reentry_uses_only_previous_sale_not_other_wallet_cash(monkeypatch):
     assert quote("95","10.1")["allowed"] is True
     report["remaining_fifo_units"]="1"
     assert quote("95","10.1")["reason"]=="SPOT_POSITION_ALREADY_OPEN"
+
+
+@pytest.mark.parametrize("mode",["LONG","AUTO","SPOT_SHORT"])
+def test_live_buy_budget_includes_exact_network_estimate(monkeypatch,mode):
+    import asyncio
+    import backend.live_direct_token_exit_review as mod
+    monkeypatch.setattr(mod.time,"time",lambda:NOW)
+    async def rpc(client,*,method,params,req_id):
+        return hex(100000 if method=="eth_estimateGas" else 6_000_000_000)
+    monkeypatch.setattr(mod,"_rpc",rpc)
+    args=inputs()
+    args["report"].update(closed_trades=[],remaining_fifo_units="0")
+    prepared=args["prepared"]
+    prepared["side"]="BUY"
+    prepared["unsigned_transaction"].update({"from":WALLET,"to":"0x"+"cd"*20,"value":"0x0"})
+    def quote(amount):
+        prepared["input_amount"]=amount
+        words=[0,0,0,0,int(Decimal(amount)*10**6),9*10**18,0]
+        prepared["unsigned_transaction"]["data"]="0x04e45aaf"+"".join(f"{w:064x}" for w in words)
+        return asyncio.run(mod.review_direct_token_rebuy(
+            report=args["report"],prepared=prepared,asset="LINK",stable="USDC",
+            amount=amount,rates=args["rates"],client=None,mode=mode,maximum_input_amount="100"))
+    assert quote("100")["resize"]=="98.500000"
+    assert quote("98.5")["allowed"] is True
