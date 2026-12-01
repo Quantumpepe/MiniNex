@@ -596,3 +596,23 @@ def test_small_link_position_retains_emergency_protection():
     engine.process_asset("LINK",verified(9.3),1000)
     assert p.coin_quantity==0.0
     assert p.last_reason=="RISK_EMERGENCY_EXIT"
+
+
+def test_link_reentry_does_not_use_unrelated_cash_as_cycle_profit():
+    engine=PaperAutoEngine(Market())
+    p=PaperPortfolio(asset="LINK",settlement="USDC",
+        strategy_mode="SPOT_SHORT",stable_cash=200.0,
+        last_exit_price=10.0,post_exit_low=9.85,
+        last_sold_quantity=10.0,last_sale_proceeds=98.0,last_trade_at=0.0)
+    engine.portfolios["LINK"]=p
+    engine._signal=lambda asset,now,price:{
+        **signal(),"momentum_60s_pct":0.15,
+    }
+    engine.process_asset("LINK",verified(9.9),1000)
+    assert p.coin_quantity==0
+    assert p.last_reason=="AWAITING_POST_EXIT_REBOUND"
+    assert p.last_sale_proceeds==98.0
+    p.post_exit_low=9.1
+    engine.process_asset("LINK",verified(9.2),1100)
+    assert p.coin_quantity>10
+    assert p.last_sale_proceeds is None
