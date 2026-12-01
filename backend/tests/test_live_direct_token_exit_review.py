@@ -71,3 +71,32 @@ def test_missing_reverse_route_cannot_authorize_ordinary_exit():
     args["rebuy_input_atomic"]=None
     with pytest.raises(ValueError):
         review_direct_token_quote(**args)
+
+
+def test_reentry_uses_only_previous_sale_not_other_wallet_cash(monkeypatch):
+    import asyncio
+    import backend.live_direct_token_exit_review as mod
+    monkeypatch.setattr(mod.time,"time",lambda:NOW)
+    async def rpc(client,*,method,params,req_id):
+        return hex(100000 if method=="eth_estimateGas" else 6_000_000_000)
+    monkeypatch.setattr(mod,"_rpc",rpc)
+    args=inputs()
+    report=args["report"]
+    report["remaining_fifo_units"]="0"
+    report["closed_trades"]=[{
+        "stable":"USDC","sold_quantity":"10",
+        "sale_stable_quantity":"98","sale_proceeds_after_sell_costs_usd":"96.5",
+    }]
+    tx=args["prepared"]["unsigned_transaction"]
+    def quote(amount,output):
+        words=[0,0,0,0,int(Decimal(amount)*10**6),
+               int(Decimal(output)*10**18),0]
+        tx["data"]="0x04e45aaf"+"".join(f"{w:064x}" for w in words)
+        return asyncio.run(mod.review_direct_token_rebuy(
+            report=report,prepared=args["prepared"],asset="LINK",stable="USDC",
+            amount=amount,rates=args["rates"],client=None))
+    assert quote("100","10.1")["resize"]=="95.000000"
+    assert quote("95","9.9")["allowed"] is False
+    assert quote("95","10.1")["allowed"] is True
+    report["remaining_fifo_units"]="1"
+    assert quote("95","10.1")["reason"]=="SPOT_POSITION_ALREADY_OPEN"
