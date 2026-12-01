@@ -40,6 +40,7 @@ class PaperCosts:
     slippage_pct: float = 0.08
     btc_network_usd: float = 2.50
     eth_network_usd: float = 1.50
+    pricing_basis: str = "PAPER ESTIMATES ONLY; no executable quotes or live gas estimates"
 
     @property
     def rate(self) -> float:
@@ -59,7 +60,7 @@ class PaperCosts:
             "slippage_pct": self.slippage_pct,
             "estimated_network_cost_btc_usd": self.btc_network_usd,
             "estimated_network_cost_eth_usd": self.eth_network_usd,
-            "pricing_basis": "PAPER ESTIMATES ONLY; no executable quotes or live gas estimates",
+            "pricing_basis": self.pricing_basis,
         }
 
 

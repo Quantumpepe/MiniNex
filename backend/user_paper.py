@@ -240,7 +240,9 @@ def add_paper_mark_to_market(result: dict, market: Any) -> dict:
         price=float(feed["price_usdt"])
         if not math.isfinite(price) or price<=0:
             return result
-        engine=PaperAutoEngine(market)
+        from .paper_route_costs import costs_for
+        engine=PaperAutoEngine(market,costs=costs_for(asset))
+        empty["pricing_basis"]=engine.costs.pricing_basis
         sale=engine._sell_quote(asset,coin,price) if coin>engine.rules.min_coin_units else None
         if coin>engine.rules.min_coin_units and not sale:
             return result

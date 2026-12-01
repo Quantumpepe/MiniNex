@@ -129,7 +129,10 @@ def mark_to_market(result: dict,source: Any) -> dict:
         price=float(raw)
         if not math.isfinite(price) or price<=0:
             return result
-        estimated=PaperAutoEngine(ExtraPaperMarket(source))._sell_quote(asset,qty,price)
+        from .paper_route_costs import costs_for
+        costs=costs_for(asset)
+        mark["pricing_basis"]=costs.pricing_basis
+        estimated=PaperAutoEngine(ExtraPaperMarket(source),costs=costs)._sell_quote(asset,qty,price)
         if estimated is None:
             return result
         net=estimated["net_proceeds"]
