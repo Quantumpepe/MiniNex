@@ -86,6 +86,14 @@ async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
         raise ValueError("Unexpected gas estimate chain")
     gas=await _rpc(client,method="eth_estimateGas",params=[request],req_id=922)
     price=await _rpc(client,method="eth_gasPrice",params=[],req_id=923)
+    # A protective exit must not depend on a hypothetical reverse quote.
+    if mode=="SPOT_SHORT":
+        risk=review_direct_token_quote(report=report,prepared=prepared,asset=asset,
+            stable=stable,amount=amount,rates=rates,now=int(time.time()),
+            gas_units=_rpc_positive_hex(gas),gas_price_wei=_rpc_positive_hex(price),
+            mode="LONG",decision=decision)
+        if risk["reason"] in ("LIVE_RISK_EMERGENCY_EXIT","LIVE_RISK_TREND_BREAKDOWN"):
+            return risk
     rebuy={}
     if mode=="SPOT_SHORT":
         # A read-only on-chain reverse quote, no balance/approval required:
