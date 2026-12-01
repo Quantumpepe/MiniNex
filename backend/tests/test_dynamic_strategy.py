@@ -238,8 +238,8 @@ def test_spot_downtrend_sells_owned_coin_without_leverage():
         coin_quantity=0.01,cost_basis=700.0,entry_price=70000,
         peak_price=70000)
     engine._signal=lambda asset,now,price:{
-        **signal(),"momentum_60s_pct":-0.70,
-        "momentum_180s_pct":-1.30,"recent_mean_price":69900,
+        **signal(),"momentum_60s_pct":-0.90,
+        "momentum_180s_pct":-2.00,"recent_mean_price":69900,
     }
     engine.process_asset("BTC",verified(69850),1000)
     p=engine.portfolios["BTC"]
