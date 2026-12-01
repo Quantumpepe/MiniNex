@@ -12,7 +12,9 @@ from .shared_evm_swap_receipts import _pair
 from .live_strategy_economics import full_position_fifo_cost, review_ordinary_live_sell
 from .shared_evm_policy_reference_rates import _price
 
-ASSETS = frozenset(("LINK", "QNT", "UNI"))
+DIRECT_ASSETS = frozenset(("LINK", "QNT", "UNI"))
+WRAPPED_ASSETS = frozenset(("BTC","SOL","XRP","TRX"))
+ASSETS = DIRECT_ASSETS | WRAPPED_ASSETS
 
 
 def _rpc_positive_hex(value):
@@ -22,6 +24,36 @@ def _rpc_positive_hex(value):
     if not 0 < number < 2**256:
         raise ValueError("Invalid network estimate")
     return number
+
+
+def _position_basis(report, *, asset, wallet, amount):
+    if asset in DIRECT_ASSETS:
+        return full_position_fifo_cost(report,asset=asset,wallet=wallet,quantity=amount)
+    if (report.get("mode")!="CANONICAL_FINALIZED_POSITION_ECONOMICS"
+            or report.get("asset")!=asset or report.get("family")!="WRAPPED_SPOT"
+            or report.get("wallet_address")!=wallet.lower()
+            or report.get("historical_costs_verified") is not True
+            or Decimal(report["review_quantity"])!=Decimal(amount)):
+        raise ValueError("Verified original wrapped position costs unavailable")
+    basis=Decimal(report["remaining_fifo_total_cost_usd"])
+    if not basis.is_finite() or basis<=0:
+        raise ValueError("Invalid original wrapped position basis")
+    return basis
+
+
+def _minimum_output(prepared, *, asset, stable, side, amount):
+    data=prepared["unsigned_transaction"]["data"]
+    if asset in WRAPPED_ASSETS:
+        from .ethereum_wrapped_spot_policy import decode_wrapped_spot_amounts
+        units,minimum=decode_wrapped_spot_amounts(data,asset=asset,stable=stable,
+                    side=side,wallet=prepared["wallet_address"])
+        pair=_pair(asset,stable,side)
+        if Decimal(units).scaleb(-pair["source_decimals"])!=Decimal(amount):
+            raise ValueError("Wrapped quote input differs")
+        return Decimal(minimum).scaleb(-pair["output_decimals"])
+    if not data.startswith("0x04e45aaf") or len(data)!=2+8+7*64:
+        raise ValueError("Unsupported exact swap calldata")
+    return Decimal(int(data[10+5*64:10+6*64],16)).scaleb(-6 if side=="SELL" else -18)
 
 
 def review_direct_token_quote(*, report, prepared, asset, stable, amount,
@@ -36,8 +68,7 @@ def review_direct_token_quote(*, report, prepared, asset, stable, amount,
             or prepared.get("wallet_identity_verified") is not True
             or not now < prepared["transaction_expires_at"] <= now+45):
         raise ValueError("Missing current verified SELL quote")
-    basis = full_position_fifo_cost(report, asset=asset,
-        wallet=prepared["wallet_address"], quantity=amount)
+    basis = _position_basis(report,asset=asset,wallet=prepared["wallet_address"],amount=amount)
     quantity = Decimal(amount)
     # Risk thresholds use historical acquisition price, not network fees.
     entry = Decimal(report["remaining_fifo_acquisition_usd"]) / quantity
@@ -49,10 +80,7 @@ def review_direct_token_quote(*, report, prepared, asset, stable, amount,
         return {"allow_ordinary_sell": True, "reason": "LIVE_RISK_EMERGENCY_EXIT"
                 if loss_pct >= 6 else "LIVE_RISK_TREND_BREAKDOWN",
                 "realized": False}
-    data = prepared["unsigned_transaction"]["data"]
-    if not data.startswith("0x04e45aaf") or len(data) != 2+8+7*64:
-        raise ValueError("Unsupported exact SELL calldata")
-    minimum = Decimal(int(data[10+5*64:10+6*64],16)).scaleb(-6)
+    minimum=_minimum_output(prepared,asset=asset,stable=stable,side="SELL",amount=amount)
     if type(gas_units) is not int or not 0 < gas_units <= 5_000_000:
         raise ValueError("Invalid swap gas estimate")
     if type(gas_price_wei) is not int or not 0 < gas_price_wei < 2**256:
@@ -77,7 +105,7 @@ def review_direct_token_quote(*, report, prepared, asset, stable, amount,
 
 
 async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
-                                  rates, mode, decision, client):
+                                  rates, mode, decision, client, did=None):
     tx=prepared["unsigned_transaction"]
     # Exact transaction, not the Quoter's internal path gas estimate.
     request={k:tx[k] for k in ("from","to","data","value")}
@@ -99,19 +127,34 @@ async def review_direct_token_exit(*, report, prepared, asset, stable, amount,
         # A read-only on-chain reverse quote, no balance/approval required:
         # the proceeds from the prospective sale are not yet in the wallet.
         pair=_pair(asset,stable,"BUY")
-        target=int(Decimal(amount).scaleb(18))
+        target=int(Decimal(amount).scaleb(pair["output_decimals"]))
         now=int(time.time())
         initial=int((Decimal(amount)*_price(rates,asset,now)/_price(rates,stable,now)
                      *10**6).to_integral_value(rounding=ROUND_CEILING))
         candidate=max(1,initial)
         for _ in range(3):
-            options=await asyncio.gather(*(
-                _single_v3_quote(client,pair["source_token"],pair["output_token"],candidate,tier)
-                for tier in _ALLOWED_FEES),return_exceptions=True)
-            valid=[x for x in options if type(x) is tuple and x[1]>0]
-            if not valid:
-                raise ValueError("Reverse route liquidity unavailable")
-            _,output,quote_gas=max(valid,key=lambda x:(x[1],-x[2]))
+            if asset in WRAPPED_ASSETS:
+                # Exact same immutable wrapped route used by actual orders.
+                from .ethereum_wrapped_spot_quote import quote_owner_wrapped_spot
+                if not did:
+                    raise ValueError("Missing verified owner for reverse route")
+                reverse=await quote_owner_wrapped_spot(did,asset=asset,side="BUY",stable=stable,
+                    amount=format(Decimal(candidate).scaleb(-6),"f"))
+                if reverse.get("wallet_identity_verified") is not True or reverse["transaction"]["from"].lower()!=prepared["wallet_address"].lower():
+                    raise ValueError("Reverse quote wallet differs")
+                output=int(Decimal(reverse["expected_output_amount"]).scaleb(pair["output_decimals"]))
+                # V2 quotes have no gas result. The measured forward swap
+                # gas is a conservative proxy with explicit extra overhead,
+                # not an independently measured future reverse transaction.
+                quote_gas=reverse.get("estimated_swap_gas") or _rpc_positive_hex(gas)
+            else:
+                options=await asyncio.gather(*(
+                    _single_v3_quote(client,pair["source_token"],pair["output_token"],candidate,tier)
+                    for tier in _ALLOWED_FEES),return_exceptions=True)
+                valid=[x for x in options if type(x) is tuple and x[1]>0]
+                if not valid:
+                    raise ValueError("Reverse route liquidity unavailable")
+                _,output,quote_gas=max(valid,key=lambda x:(x[1],-x[2]))
             guaranteed=output*(10_000-_USD_BPS_SLIPPAGE)//10_000
             if guaranteed>=target:
                 # Quoter gas excludes some router overhead; add explicit
@@ -151,23 +194,23 @@ async def review_direct_token_rebuy(*, report, prepared, asset, stable,
     last=None
     if mode=="SPOT_SHORT":
         if (report.get("asset")!=asset
-                or report.get("mode")!="RECONCILED_EVM_FIFO_NET_READ_ONLY"):
+                or report.get("mode")!=("CANONICAL_FINALIZED_POSITION_ECONOMICS" if asset in WRAPPED_ASSETS else "RECONCILED_EVM_FIFO_NET_READ_ONLY")
+                or (asset in WRAPPED_ASSETS and report.get("family")!="WRAPPED_SPOT")):
             raise ValueError("Missing verified reentry history")
+        if report.get("closed_cycle_unverified"):
+            return {"allowed":False,"reason":"SPOT_REBUY_HISTORY_UNVERIFIED"}
         closes=report["closed_trades"]
         remaining=report.get("remaining_fifo_units")
         if remaining is not None and _number(remaining)!=0:
             return {"allowed":False,"reason":"SPOT_POSITION_ALREADY_OPEN"}
         if closes:
-            if report.get("wallet_address")!=prepared["wallet_address"]:
+            if report.get("wallet_address","").lower()!=prepared["wallet_address"].lower():
                 raise ValueError("Original reentry wallet differs")
             last=closes[-1]
             if last.get("stable")!=stable:
                 return {"allowed":False,"reason":"SPOT_REBUY_SETTLEMENT_CHANGED"}
     tx=prepared["unsigned_transaction"]
-    data=tx["data"]
-    if not data.startswith("0x04e45aaf") or len(data)!=2+8+7*64:
-        raise ValueError("Unsupported exact BUY calldata")
-    minimum=Decimal(int(data[10+5*64:10+6*64],16)).scaleb(-18)
+    minimum=_minimum_output(prepared,asset=asset,stable=stable,side="BUY",amount=amount)
     now=int(time.time())
     stable_rate=_price(rates,stable,now)
     gas=await _rpc(client,method="eth_estimateGas",
