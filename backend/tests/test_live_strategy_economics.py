@@ -61,3 +61,17 @@ def test_verified_full_position_basis():
     report["asset_transfer_audit"]["external_inventory_reconciled"] = False
     with pytest.raises(ValueError):
         full_position_fifo_cost(report, asset="LINK", wallet="wallet", quantity="10")
+
+
+def test_partial_position_basis_is_fifo_not_average():
+    from backend.live_strategy_economics import position_fifo_costs
+    report={"mode":"RECONCILED_EVM_FIFO_NET_READ_ONLY","asset":"LINK",
+        "wallet_address":"wallet","fee_assessed":False,
+        "remaining_fifo_units":"10","remaining_fifo_acquisition_usd":"150",
+        "remaining_fifo_total_cost_usd":"153",
+        "remaining_fifo_lots":[{"quantity":"5","acquisition_usd":"50","total_cost_usd":"51"},
+            {"quantity":"5","acquisition_usd":"100","total_cost_usd":"102"}],
+        "asset_transfer_audit":{"external_inventory_reconciled":True,
+          "all_asset_movements_match_verified_orders":True,"no_other_execution_costs_verified":True}}
+    assert position_fifo_costs(report,asset="LINK",wallet="wallet",quantity="5")==(
+        Decimal("50"),Decimal("51"))
