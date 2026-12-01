@@ -152,7 +152,7 @@ async def execute_internal_evm_strategy_signal(
     report=None
     if ordinary_exit_review is not None:
         if (side!="SELL" or asset not in ("LINK","QNT","UNI")
-                or ordinary_exit_review.get("mode") not in ("LONG","AUTO")
+                or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
                 or type(ordinary_exit_review.get("decision")) is not dict):
             raise ValueError("Invalid direct-token strategy review context")
         # Reconcile history before requesting the short-lived swap quote.
