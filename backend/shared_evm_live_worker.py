@@ -460,9 +460,10 @@ async def execute_owner_evm_live_tick(
     # source/allowance/gas atomics once more before any budget claim/send.
     # Do not repeat the identical RPC here just to delay order execution.
     review_context={}
-    if not exiting and asset in ("LINK","QNT","UNI"):
+    if not exiting and asset in ("LINK","QNT","UNI","BTC","SOL","XRP","TRX"):
         review_context={"ordinary_exit_review":{
-            "mode":row["mode"],"decision":decision}}
+            "mode":row["mode"],"decision":decision,
+            "wallet":evidence["wallet_address"]}}
     return await execute_internal_evm_strategy_signal(
         did=did,asset=asset,strategy_run_id=run,
         signal_event_id=event,side=side,stable=stable,amount=amount,
