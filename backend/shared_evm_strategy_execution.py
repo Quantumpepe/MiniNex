@@ -151,16 +151,25 @@ async def execute_internal_evm_strategy_signal(
 
     report=None
     if ordinary_exit_review is not None:
-        if (asset not in ("LINK","QNT","UNI")
+        from .live_direct_token_exit_review import ASSETS, WRAPPED_ASSETS
+        if (asset not in ASSETS
                 or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
                 or type(ordinary_exit_review.get("decision")) is not dict):
             raise ValueError("Invalid direct-token strategy review context")
         # Reconcile history before requesting the short-lived swap quote.
         if side=="SELL" or ordinary_exit_review["mode"]=="SPOT_SHORT":
-            from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
             try:
-                report=await read_owner_erc20_verified_realized_net(
-                    did=did,asset=asset,client=client)
+                if asset in WRAPPED_ASSETS:
+                    import asyncio
+                    from .live_position_economics import read_strategy_position_economics
+                    report=await asyncio.to_thread(read_strategy_position_economics,
+                        did,asset=asset,family="WRAPPED_SPOT",
+                        wallet=ordinary_exit_review["wallet"].lower(),
+                        quantity=amount if side=="SELL" else None)
+                else:
+                    from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
+                    report=await read_owner_erc20_verified_realized_net(
+                        did=did,asset=asset,client=client)
             except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
                 return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
 
@@ -180,7 +189,7 @@ async def execute_internal_evm_strategy_signal(
                     review=await review_direct_token_exit(
                         report=report,prepared=prepared,asset=asset,stable=stable,
                         amount=amount,rates=rates,mode=ordinary_exit_review["mode"],
-                        decision=ordinary_exit_review["decision"],client=client)
+                        decision=ordinary_exit_review["decision"],client=client,did=did)
                     if review.get("allow_ordinary_sell") is not True:
                         return {"asset":asset,"state":"WAIT","reason":review["reason"]}
                 else:
