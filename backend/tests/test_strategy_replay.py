@@ -27,7 +27,7 @@ def test_replay_trends_are_hypothetical_and_never_real_orders():
 
 
 def test_spot_downtrend_history_can_sell_owned_coins():
-    prices=[100.0]*22+[100.0-i*.07 for i in range(1,21)]
+    prices=[100.0]*22+[100.0-i*.16 for i in range(1,21)]
     result=replay_strategy("ETH","SPOT_SHORT","5m",history(prices))
     assert result["status"]=="SIMULATED"
     assert result["orders_executed"]==0
@@ -86,3 +86,11 @@ def test_replay_endpoint_rejects_invalid_query_without_mutating():
     data=r.json()
     assert data["paper_only"] is True
     assert data["orders_executed"]==0
+
+
+def test_spot_downtrend_replay_avoids_uneconomic_small_decline():
+    prices=[100.0]*22+[100.0-i*.07 for i in range(1,21)]
+    result=replay_strategy("ETH","SPOT_SHORT","5m",history(prices))
+    assert result["status"]=="SIMULATED"
+    assert result["orders_executed"]==0
+    assert result["sell_count"]==0
