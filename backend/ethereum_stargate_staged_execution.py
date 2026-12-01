@@ -70,7 +70,7 @@ def decode_native_fee(raw):
     return native
 
 
-async def prepare_direct_taxi(client,*,side,stable,wallet,scope,amount_atomic):
+async def prepare_direct_taxi(client,*,side,stable,wallet,scope,amount_atomic,economic_preview=False):
     """Quote exact direct sendToken or finite allowance on real source RPC.
 
     Destination block baseline is captured BEFORE any send; it may later
@@ -119,6 +119,17 @@ async def prepare_direct_taxi(client,*,side,stable,wallet,scope,amount_atomic):
                           min_out_atomic=minimum,native_fee_atomic=fee)
     inspect_staged_bridge_transaction(tx,side=side,stable=stable,wallet=wallet,
         scope=scope,amount_atomic=amount_atomic,min_out_atomic=minimum,native_fee_atomic=fee)
+    if economic_preview:
+        # quoteOFT and quoteSend give the exact current venue output and
+        # messaging fee. Future sendToken gas cannot be estimated without
+        # its transit funds: use a 500k planning allowance plus approvals.
+        price=_num(await rpc("eth_gasPrice",[],14))
+        if price<=0:
+            raise ValueError("Current Stargate network gas price unavailable")
+        return {"minimum_output_atomic":str(minimum),
+                "estimated_gas_atomic":str(620_000*price),
+                "native_bridge_fee_atomic":str(fee),
+                "source_chain_id":src,"economic_preview":True}
     balance,allowance,native,price=await asyncio.gather(
         call(token,_call_data("balanceOf(address)",["address"],[wallet]),11),
         call(token,_call_data("allowance(address,address)",["address","address"],[wallet,pool]),12),
@@ -258,7 +269,7 @@ def staged_swap_route(side,stable):
     return source,target,CHAINS["AVAX"].router.lower(),CHAINS["AVAX"].quoter.lower()
 
 
-async def prepare_staged_swap(client,*,side,stable,wallet,scope,amount_atomic):
+async def prepare_staged_swap(client,*,side,stable,wallet,scope,amount_atomic,economic_preview=False):
     """Exact V3 local leg. The caller must supply strategy-owned AVAX or
     the amount independently credited by this BUY's original taxi.
     This is not a general local-stablecoin trading route.
@@ -293,7 +304,7 @@ async def prepare_staged_swap(client,*,side,stable,wallet,scope,amount_atomic):
         raise ValueError("Original AVAX swap precision changed")
     balance=_abi_result(balance,["uint256"])[0]
     allowance=_abi_result(allowance,["uint256"])[0]
-    if balance<amount_atomic:
+    if not economic_preview and balance<amount_atomic:
         raise ValueError("Exact staged swap balance unavailable")
     quote_type="(address,address,uint256,uint24,uint160)"
     fees=(100,500,3000,10000)
@@ -311,8 +322,14 @@ async def prepare_staged_swap(client,*,side,stable,wallet,scope,amount_atomic):
                 continue
     if not candidates:
         raise ValueError("No real Avalanche DEX liquidity")
-    expected,_,neg_fee=max(candidates); fee=-neg_fee
+    expected,negative_quote_gas,neg_fee=max(candidates); fee=-neg_fee
     minimum=max(1,expected*9950//10000)
+    if economic_preview:
+        if _num(price)<=0:
+            raise ValueError("Current Avalanche gas price unavailable")
+        return {"minimum_output_atomic":str(minimum),
+                "estimated_gas_atomic":str((-negative_quote_gas+160_000)*_num(price)),
+                "native_bridge_fee_atomic":"0","source_chain_id":43114,"economic_preview":True}
     tx=staged_swap_transaction(side=side,stable=stable,wallet=wallet,
         amount_atomic=amount_atomic,min_out_atomic=minimum,fee=fee)
     approval=None
