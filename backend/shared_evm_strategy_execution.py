@@ -151,19 +151,20 @@ async def execute_internal_evm_strategy_signal(
 
     report=None
     if ordinary_exit_review is not None:
-        if ((side!="SELL" and ordinary_exit_review.get("mode")!="SPOT_SHORT")
-                or asset not in ("LINK","QNT","UNI")
+        if (asset not in ("LINK","QNT","UNI")
                 or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
                 or type(ordinary_exit_review.get("decision")) is not dict):
             raise ValueError("Invalid direct-token strategy review context")
         # Reconcile history before requesting the short-lived swap quote.
-        from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
-        try:
-            report=await read_owner_erc20_verified_realized_net(
-                did=did,asset=asset,client=client)
-        except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
-            return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
+        if side=="SELL" or ordinary_exit_review["mode"]=="SPOT_SHORT":
+            from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
+            try:
+                report=await read_owner_erc20_verified_realized_net(
+                    did=did,asset=asset,client=client)
+            except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+                return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
 
+    original_amount=amount
     for attempt in range(2):
         prepared=await prepare_owner_evm_swap(
             did,asset=asset,side=side,stable=stable,amount=amount)
@@ -185,7 +186,9 @@ async def execute_internal_evm_strategy_signal(
                 else:
                     review=await review_direct_token_rebuy(
                         report=report,prepared=prepared,asset=asset,stable=stable,
-                        amount=amount,rates=rates,client=client)
+                        amount=amount,rates=rates,client=client,
+                        mode=ordinary_exit_review["mode"],
+                        maximum_input_amount=original_amount)
                     if review.get("allowed") is not True:
                         if attempt==0 and review.get("resize"):
                             amount=review["resize"]
