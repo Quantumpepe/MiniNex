@@ -24,7 +24,7 @@ from .shared_coin_strategy import evaluate_coin_strategy, exit_coin_to_stable
 from .storage import _db_url, _ensure_schema, _prepare_rows, _safe_did
 from .strategy_replay import EXTRA_REPLAY_ASSETS, WINDOWS, MODES
 from .user_paper import (
-    _state_of, _restore, _paper_state_with_runtime,
+    _state_of, _restore, _paper_state_with_runtime, _restore_last_sale_proceeds,
     _session_data,
 )
 
@@ -352,6 +352,8 @@ def tick(did: str,asset: str,source: Any,now: float) -> dict:
                 if not row or row["status"]!="ACTIVE":
                     raise HTTPException(409,"Start or resume this coin's simulation first")
                 p=_restore(asset,row["settlement"],row["state_json"],row["initial_demo_cash"])
+                if p.last_sale_proceeds is None and p.last_sold_quantity:
+                    _restore_last_sale_proceeds(p,_trades(cur,did,asset,limit=1))
                 p.strategy_mode=row["strategy_mode"]
                 if p.last_evaluated_at is not None and now-p.last_evaluated_at<TICK_SECONDS:
                     return _present(asset,row,_trades(cur,did,asset))
