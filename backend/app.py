@@ -2644,9 +2644,26 @@ def user_paper_action(asset: str, action: str,
     return JSONResponse(set_user_paper_status(did,asset,action,market,time.time()),
                         headers={"Cache-Control":"private, no-store"})
 
+class PaperBudgetTopupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    additional_usd: StrictInt = Field(gt=0,le=9007199254740991)
+    expected_budget_usd: StrictInt = Field(ge=0,le=9007199254740991)
+
+
+@app.post("/api/paper-budget/{asset}/add")
+def paper_budget_add(asset: str,body: PaperBudgetTopupRequest,
+                     authorization: str | None = Header(default=None)):
+    """Add virtual capital exactly once against the current budget."""
+    _require_paper_visible()
+    did=verify_privy_bearer(authorization)["user_id"]
+    from .paper_budget_topup import topup
+    return JSONResponse(topup(did,asset,body.additional_usd,body.expected_budget_usd),
+                        headers={"Cache-Control":"private, no-store"})
+
+
 class ExtraPaperStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    budget_usd: StrictInt = Field(ge=100,le=5000)
+    budget_usd: StrictInt = Field(gt=0,le=9007199254740991)
     mode: Literal["LONG","SPOT_SHORT","AUTO"] = "LONG"
     stable: Literal["USDC","USDT"] = "USDC"
     horizon: Literal["5m","15m","1h","24h"] = "15m"
@@ -2677,7 +2694,7 @@ def extra_paper_status(asset: str, authorization: str | None = Header(default=No
 @app.post("/api/extra-paper/{asset}/start")
 def extra_paper_start(asset: str, body: ExtraPaperStartRequest,
                       authorization: str | None = Header(default=None)):
-    """Start only this account's selected coin using 100-5000 virtual USD."""
+    """Start only this account's selected coin with user-selected virtual USD."""
     _require_paper_visible()
     did=verify_privy_bearer(authorization)["user_id"]
     return JSONResponse(
