@@ -152,18 +152,19 @@ async def execute_internal_evm_strategy_signal(
     report=None
     if ordinary_exit_review is not None:
         from .live_direct_token_exit_review import ASSETS, WRAPPED_ASSETS
-        if (asset not in ASSETS
+        if (asset not in ASSETS|{"ETH"}
+                or (asset=="ETH" and side!="BUY")
                 or ordinary_exit_review.get("mode") not in ("LONG","AUTO","SPOT_SHORT")
                 or type(ordinary_exit_review.get("decision")) is not dict):
             raise ValueError("Invalid direct-token strategy review context")
         # Reconcile history before requesting the short-lived swap quote.
         if side=="SELL" or ordinary_exit_review["mode"]=="SPOT_SHORT":
             try:
-                if asset in WRAPPED_ASSETS:
+                if asset in WRAPPED_ASSETS or asset=="ETH":
                     import asyncio
                     from .live_position_economics import read_strategy_position_economics
                     report=await asyncio.to_thread(read_strategy_position_economics,
-                        did,asset=asset,family="WRAPPED_SPOT",
+                        did,asset=asset,family="ETHEREUM" if asset=="ETH" else "WRAPPED_SPOT",
                         wallet=ordinary_exit_review["wallet"].lower(),
                         quantity=amount if side=="SELL" else None)
                 else:
@@ -193,11 +194,19 @@ async def execute_internal_evm_strategy_signal(
                     if review.get("allow_ordinary_sell") is not True:
                         return {"asset":asset,"state":"WAIT","reason":review["reason"]}
                 else:
-                    review=await review_direct_token_rebuy(
-                        report=report,prepared=prepared,asset=asset,stable=stable,
-                        amount=amount,rates=rates,client=client,
-                        mode=ordinary_exit_review["mode"],
-                        maximum_input_amount=original_amount)
+                    if asset=="ETH":
+                        from .live_eth_route_economics import review_eth_native_buy
+                        review=await review_eth_native_buy(
+                            report=report,prepared=prepared,stable=stable,
+                            amount=amount,rates=rates,client=client,
+                            mode=ordinary_exit_review["mode"],decision=ordinary_exit_review["decision"],
+                            maximum_input=original_amount)
+                    else:
+                        review=await review_direct_token_rebuy(
+                            report=report,prepared=prepared,asset=asset,stable=stable,
+                            amount=amount,rates=rates,client=client,
+                            mode=ordinary_exit_review["mode"],
+                            maximum_input_amount=original_amount)
                     if review.get("allowed") is not True:
                         if attempt==0 and review.get("resize"):
                             amount=review["resize"]
