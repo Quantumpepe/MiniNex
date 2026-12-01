@@ -129,6 +129,7 @@ async def execute_internal_evm_strategy_signal(
     side:str,stable:str,amount:str,budget_revision:int,
     client:httpx.AsyncClient,
     central:bool=False,
+    ordinary_exit_review:dict|None=None,
 )->dict:
     """Process a single server-originated strategy event without requoting.
 
@@ -148,6 +149,20 @@ async def execute_internal_evm_strategy_signal(
         did=did,asset=asset,side=side,stable=stable,
         strategy_run_id=strategy_run_id,signal_event_id=signal_event_id)
 
+    report=None
+    if ordinary_exit_review is not None:
+        if (side!="SELL" or asset not in ("LINK","QNT","UNI")
+                or ordinary_exit_review.get("mode") not in ("LONG","AUTO")
+                or type(ordinary_exit_review.get("decision")) is not dict):
+            raise ValueError("Invalid direct-token strategy review context")
+        # Reconcile history before requesting the short-lived swap quote.
+        from .shared_evm_token_net_reconciliation import read_owner_erc20_verified_realized_net
+        try:
+            report=await read_owner_erc20_verified_realized_net(
+                did=did,asset=asset,client=client)
+        except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+            return {"asset":asset,"state":"WAIT","reason":"LIVE_FIFO_COST_UNVERIFIED"}
+
     prepared=await prepare_owner_evm_swap(
         did,asset=asset,side=side,stable=stable,amount=amount)
     quote_sha=_fingerprint_prepared_quote(prepared)
@@ -155,6 +170,20 @@ async def execute_internal_evm_strategy_signal(
     amount_usd=verified_evm_quote_usd_notional(
         prepared=prepared,asset=asset,side=side,stable=stable,
         amount=amount,prices=rates,now=int(time.time()))
+    if ordinary_exit_review is not None:
+        from .live_direct_token_exit_review import review_direct_token_exit
+        try:
+            review=await review_direct_token_exit(
+                report=report,prepared=prepared,asset=asset,stable=stable,
+                amount=amount,rates=rates,mode=ordinary_exit_review["mode"],
+                decision=ordinary_exit_review["decision"],client=client)
+            if review.get("allow_ordinary_sell") is not True:
+                return {"asset":asset,"state":"WAIT","reason":review["reason"]}
+            # Revalidate the same quote after the cost review, before reserving.
+            if _fingerprint_prepared_quote(prepared)!=quote_sha:
+                raise ValueError("Reviewed quote changed")
+        except (ValueError,HTTPException,httpx.HTTPError,KeyError,TypeError,ArithmeticError):
+            return {"asset":asset,"state":"WAIT","reason":"LIVE_EXIT_COST_UNVERIFIED"}
     funding={}
     if side=="BUY" and asset in ("ETH","LINK","QNT","UNI","BTC","XRP","SOL","TRX"):
         try:
