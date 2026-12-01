@@ -61,8 +61,8 @@ def review_ordinary_live_sell(*, mode, fifo_cost_usd, minimum_proceeds_usd,
                 "realized": False}
 
 
-def full_position_fifo_cost(report, *, asset, wallet, quantity):
-    """Only allocate a whole verified position, never average unmatched lots."""
+def position_fifo_costs(report, *, asset, wallet, quantity):
+    """Allocate exact audited FIFO lots, never a blended average."""
     if (type(report) is not dict
             or report.get("mode") != "RECONCILED_EVM_FIFO_NET_READ_ONLY"
             or report.get("asset") != asset
@@ -75,6 +75,40 @@ def full_position_fifo_cost(report, *, asset, wallet, quantity):
             or audit.get("all_asset_movements_match_verified_orders") is not True
             or audit.get("no_other_execution_costs_verified") is not True):
         raise ValueError("Incomplete custody cost evidence")
-    if _number(report.get("remaining_fifo_units"), positive=True) != _number(quantity, positive=True):
+    held=_number(report.get("remaining_fifo_units"),positive=True)
+    requested=_number(quantity,positive=True)
+    if requested>held:
+        raise ValueError("Unmatched position")
+    if requested==held:
+        return (_number(report.get("remaining_fifo_acquisition_usd"),positive=True),
+                _number(report.get("remaining_fifo_total_cost_usd"),positive=True))
+    lots=report.get("remaining_fifo_lots")
+    if type(lots) is not list:
+        raise ValueError("Partial position needs exact FIFO allocation")
+    with localcontext() as ctx:
+        ctx.prec=65
+        if sum((_number(l["quantity"],positive=True) for l in lots),Decimal(0))!=held:
+            raise ValueError("Audited lot quantities differ")
+        left=requested
+        acquisition=total=Decimal(0)
+        for lot in lots:
+            units=_number(lot["quantity"],positive=True)
+            take=min(left,units)
+            acquisition+=_number(lot["acquisition_usd"],positive=True)*take/units
+            total+=_number(lot["total_cost_usd"],positive=True)*take/units
+            left-=take
+            if not left:
+                break
+        if left or total<acquisition:
+            raise ValueError("Unmatched audited FIFO position")
+        return acquisition,total
+
+
+def full_position_fifo_cost(report, *, asset, wallet, quantity):
+    # Preserve the original full-position-only helper's contract.
+    if _number(report.get("remaining_fifo_units"),positive=True)!=_number(quantity,positive=True):
         raise ValueError("Partial or unmatched position needs exact FIFO allocation")
-    return _number(report.get("remaining_fifo_total_cost_usd"), positive=True)
+    if report.get("remaining_fifo_acquisition_usd") is None:
+        # Older report/test consumers only requested the total basis.
+        report={**report,"remaining_fifo_acquisition_usd":report["remaining_fifo_total_cost_usd"]}
+    return position_fifo_costs(report,asset=asset,wallet=wallet,quantity=quantity)[1]

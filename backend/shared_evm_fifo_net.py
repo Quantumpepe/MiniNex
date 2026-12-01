@@ -126,6 +126,9 @@ def reconcile_verified_evm_fifo_net(evidence: object) -> dict:
         seen_intents = set()
         position = (-1, -1)
         closes = []
+        cycle_quantity=cycle_stable_amount=cycle_net=Decimal(0)
+        cycle_stable=None
+        cycle_valid=True
         for item in evidence["fills"]:
             if type(item) is not dict:
                 raise ValueError("Noncanonical EVM trade evidence")
@@ -169,6 +172,10 @@ def reconcile_verified_evm_fifo_net(evidence: object) -> dict:
                 item, asset, side, block, amount_native, seen)
             approval_cost = _decimal(item.get("allocated_approval_gas_usd","0"),allow_zero=True)
             if side == "BUY":
+                if not lots:
+                    cycle_quantity=cycle_stable_amount=cycle_net=Decimal(0)
+                    cycle_stable=None
+                    cycle_valid=True
                 lots.append([destination, source * stable_usd,
                              gas * native_usd + approval_cost, conversion_cost])
                 continue
@@ -222,10 +229,27 @@ def reconcile_verified_evm_fifo_net(evidence: object) -> dict:
             close["sale_stable_usd_rate"] = format(stable_usd, "f")
             close["fee_assessed"] = False
             closes.append(close)
+            cycle_quantity+=source
+            cycle_stable_amount+=destination
+            cycle_net+=proceeds-gas*native_usd-approval_cost-conversion_cost
+            if cycle_stable is None:
+                cycle_stable=stable
+            elif cycle_stable!=stable:
+                cycle_valid=False
+        last_cycle=None
+        if not lots and cycle_valid and cycle_quantity>0 and cycle_net>0:
+            last_cycle={"stable":cycle_stable,"sold_quantity":format(cycle_quantity,"f"),
+                "sale_stable_quantity":format(cycle_stable_amount,"f"),
+                "sale_proceeds_after_sell_costs_usd":_quantized(cycle_net)}
         return {
             "mode": "RECONCILED_EVM_FIFO_NET_READ_ONLY",
             "asset": asset, "wallet_address": wallet,
             "closed_trades": closes,
+            "last_complete_cycle":last_cycle,
+            "closed_cycle_unverified":bool(closes and not lots and last_cycle is None),
+            "remaining_fifo_lots":[{"quantity":format(q,"f"),
+                "acquisition_usd":format(a,"f"),
+                "total_cost_usd":format(a+g+c,"f")} for q,a,g,c in lots],
             "remaining_fifo_units": format(
                 sum((lot[0] for lot in lots), Decimal(0)), "f"),
             # Remaining verified acquisition costs, after all historical

@@ -9,7 +9,7 @@ import time
 
 from .eth_router02_live_quote import _rpc, _single_v3_quote, _ALLOWED_FEES, _USD_BPS_SLIPPAGE
 from .shared_evm_swap_receipts import _pair
-from .live_strategy_economics import full_position_fifo_cost, review_ordinary_live_sell
+from .live_strategy_economics import position_fifo_costs, review_ordinary_live_sell
 from .shared_evm_policy_reference_rates import _price
 
 DIRECT_ASSETS = frozenset(("LINK", "QNT", "UNI"))
@@ -28,7 +28,7 @@ def _rpc_positive_hex(value):
 
 def _position_basis(report, *, asset, wallet, amount):
     if asset in DIRECT_ASSETS:
-        return full_position_fifo_cost(report,asset=asset,wallet=wallet,quantity=amount)
+        return position_fifo_costs(report,asset=asset,wallet=wallet,quantity=amount)
     if (report.get("mode")!="CANONICAL_FINALIZED_POSITION_ECONOMICS"
             or report.get("asset")!=asset or report.get("family")!="WRAPPED_SPOT"
             or report.get("wallet_address")!=wallet.lower()
@@ -38,7 +38,7 @@ def _position_basis(report, *, asset, wallet, amount):
     basis=Decimal(report["remaining_fifo_total_cost_usd"])
     if not basis.is_finite() or basis<=0:
         raise ValueError("Invalid original wrapped position basis")
-    return basis
+    return Decimal(report["remaining_fifo_acquisition_usd"]),basis
 
 
 def _minimum_output(prepared, *, asset, stable, side, amount):
@@ -68,10 +68,10 @@ def review_direct_token_quote(*, report, prepared, asset, stable, amount,
             or prepared.get("wallet_identity_verified") is not True
             or not now < prepared["transaction_expires_at"] <= now+45):
         raise ValueError("Missing current verified SELL quote")
-    basis = _position_basis(report,asset=asset,wallet=prepared["wallet_address"],amount=amount)
+    acquisition,basis = _position_basis(report,asset=asset,wallet=prepared["wallet_address"],amount=amount)
     quantity = Decimal(amount)
     # Risk thresholds use historical acquisition price, not network fees.
-    entry = Decimal(report["remaining_fifo_acquisition_usd"]) / quantity
+    entry = acquisition / quantity
     if not entry.is_finite() or entry <= 0:
         raise ValueError("Invalid verified acquisition price")
     loss_pct = (1 - _price(rates, asset, now)/entry)*100
@@ -206,7 +206,9 @@ async def review_direct_token_rebuy(*, report, prepared, asset, stable,
         if closes:
             if report.get("wallet_address","").lower()!=prepared["wallet_address"].lower():
                 raise ValueError("Original reentry wallet differs")
-            last=closes[-1]
+            last=report.get("last_complete_cycle") if "last_complete_cycle" in report else closes[-1]
+            if last is None:
+                return {"allowed":False,"reason":"SPOT_REBUY_HISTORY_UNVERIFIED"}
             if last.get("stable")!=stable:
                 return {"allowed":False,"reason":"SPOT_REBUY_SETTLEMENT_CHANGED"}
     tx=prepared["unsigned_transaction"]
