@@ -469,7 +469,18 @@ class PaperAutoEngine:
                     and price < sig.get("recent_mean_price", price)
                 )
                 if bearish:
-                    self._paper_sell(p,sale,now,price,"SPOT_DOWNTREND_EXIT")
+                    # Do not extrapolate a tiny falling candle into a profitable
+                    # sell/rebuy cycle. Require observed decline to exceed the
+                    # cost of selling and reacquiring the exact same inventory.
+                    # Emergency and breakdown exits above remain unconditional.
+                    observed_decline = min(100.0, max(
+                        -sig["momentum_60s_pct"], -sig["momentum_180s_pct"]))
+                    lower_price = price * (1 - observed_decline / 100)
+                    rebuy = self._buy_quote(asset, sale["net_proceeds"], lower_price) if lower_price > 0 else None
+                    if rebuy and rebuy["quantity"] > p.coin_quantity:
+                        self._paper_sell(p,sale,now,price,"SPOT_DOWNTREND_EXIT")
+                    else:
+                        p.last_decision,p.last_reason="HOLD","SPOT_DOWNTREND_COST_NOT_COVERED"
                 else:
                     p.last_decision,p.last_reason="HOLD","SPOT_AWAITING_DOWNTREND"
                 return
