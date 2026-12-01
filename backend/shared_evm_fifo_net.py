@@ -215,6 +215,11 @@ def reconcile_verified_evm_fifo_net(evidence: object) -> dict:
             }
             close = calculate_verified_evm_net_costs(net_evidence)
             close["net_pnl_is_read_only"] = True
+            close["sold_quantity"] = format(source, "f")
+            close["sale_proceeds_after_sell_costs_usd"] = _quantized(
+                proceeds - gas*native_usd - approval_cost - conversion_cost)
+            close["sale_stable_quantity"] = format(destination, "f")
+            close["sale_stable_usd_rate"] = format(stable_usd, "f")
             close["fee_assessed"] = False
             closes.append(close)
         return {
