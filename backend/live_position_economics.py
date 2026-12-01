@@ -29,6 +29,9 @@ def position_from_net_fills(rows, *, asset, family, wallet, quantity=None):
     last=None
     seen=set()
     unmatched=False
+    cycle_sold=cycle_dest=cycle_net=Fraction(0)
+    cycle_stable=None
+    cycle_verified=True
     for row in rows:
         if (row["asset"],row["family"],row["coin_wallet"])!=(asset,family,wallet):
             continue
@@ -45,6 +48,9 @@ def position_from_net_fills(rows, *, asset, family, wallet, quantity=None):
                 if not lots:
                     last=None
                     unmatched=False
+                    cycle_sold=cycle_dest=cycle_net=Fraction(0)
+                    cycle_stable=None
+                    cycle_verified=True
                 lots.append([dest,None if rate is None else source*rate,
                              None if rate is None or cost is None else source*rate+cost])
             continue
@@ -64,14 +70,21 @@ def position_from_net_fills(rows, *, asset, family, wallet, quantity=None):
                 lots.popleft()
         if left:
             unmatched=True
+        cycle_sold+=source
+        if cycle_stable is None:
+            cycle_stable=row["stable"]
+        if (not row["automatic"] or unmatched or rate is None or cost is None
+                or cycle_stable!=row["stable"]):
+            cycle_verified=False
+        else:
+            cycle_dest+=dest
+            cycle_net+=dest*rate-cost
         if not lots:
             last=None
-            if row["automatic"] and not unmatched and rate is not None and cost is not None:
-                net=dest*rate-cost
-                if net>0:
-                    last={"stable":row["stable"],"sold_quantity":_decimal(source),
-                          "sale_stable_quantity":_decimal(dest),
-                          "sale_proceeds_after_sell_costs_usd":_decimal(net)}
+            if cycle_verified and cycle_net>0:
+                last={"stable":cycle_stable,"sold_quantity":_decimal(cycle_sold),
+                      "sale_stable_quantity":_decimal(cycle_dest),
+                      "sale_proceeds_after_sell_costs_usd":_decimal(cycle_net)}
     remaining=sum((lot[0] for lot in lots),Fraction(0))
     chosen=remaining if quantity is None else exact(quantity,positive=True)
     left=chosen
@@ -95,7 +108,8 @@ def position_from_net_fills(rows, *, asset, family, wallet, quantity=None):
             "remaining_fifo_acquisition_usd":_decimal(gross,round_up=True) if verified else None,
             "remaining_fifo_total_cost_usd":_decimal(total,round_up=True) if verified else None,
             "closed_trades":[last] if last else [],"historical_costs_verified":verified,
-            "history_seen":bool(seen),"unmatched_inventory":unmatched}
+            "history_seen":bool(seen),"unmatched_inventory":unmatched,
+            "closed_cycle_unverified":bool(seen and not remaining and last is None)}
 
 
 def read_strategy_position_economics(did, *, asset, family, wallet, quantity=None):
