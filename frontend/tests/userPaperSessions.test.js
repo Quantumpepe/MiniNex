@@ -19,7 +19,7 @@ test('BTC and ETH wallet show actual server-persisted 5000 USD paper start budge
 test('automatic paper start pause resume never calls wallet signer',()=>{
   assert.match(ui,/command\('start'\)/);
   assert.doesNotMatch(ui,/command\('evaluate'\)/);
-  assert.match(ui,/setInterval\(refresh,20000\)/);
+  assert.match(ui,/startPolling\(refresh,20000\)/);
   assert.match(ui,/command\('pause'\)/);
   assert.match(ui,/command\('resume'\)/);
   assert.doesNotMatch(ui,/sendTransaction|signTransaction|requestWallet|approve\(/);

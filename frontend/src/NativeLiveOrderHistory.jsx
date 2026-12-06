@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import React,{useEffect,useState} from 'react';
 import {API_BASE} from './data.js';
 import {validOriginalNativeOrderHistory,nativeReceivedAmount}
@@ -11,30 +12,28 @@ export default function NativeLiveOrderHistory({
   const [data,setData]=useState(null);
   useEffect(()=>{
     let active=true;
-    const abort=new AbortController();
     setData(null);
     if(!enabled||!userId||!['BTC','SOL','XRP','TRX','DOGE'].includes(asset)||
        typeof getAccessToken!=='function')
-      return()=>abort.abort();
-    const read=async()=>{
+      return()=>{active=false;};
+    const read=async signal=>{
       try{
         const token=await getAccessToken();
-        if(!active||!token)return;
+        if(!active||signal.aborted||!token)return;
         const resp=await fetch(API_BASE+
           '/api/live/native/order-status/'+asset+'?limit=20',{
           headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-          cache:'no-store',signal:abort.signal,
+          cache:'no-store',signal,
         });
         if(!resp.ok)throw Error('Native order journal unavailable');
         const result=await resp.json();
         if(!validOriginalNativeOrderHistory(result,asset))
           throw Error('Native order journal unverified');
-        if(active)setData(result);
-      }catch{if(active)setData(null);}
+        if(active&&!signal.aborted)setData(result);
+      }catch{if(active&&!document.hidden)setData(null);}
     };
-    void read();
-    const interval=window.setInterval(()=>{void read();},20000);
-    return()=>{active=false;window.clearInterval(interval);abort.abort();};
+    const stop=startPolling(read,20000);
+    return()=>{active=false;stop();};
   },[asset,enabled,userId,getAccessToken]);
   if(!enabled||!['BTC','SOL','XRP','TRX','DOGE'].includes(asset)||!data||
      data.orders.length===0)return null;

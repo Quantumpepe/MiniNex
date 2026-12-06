@@ -1,4 +1,4 @@
-"""MiniNex FastAPI V0.3 -- verified prices and PAPER-only AUTO strategy."""
+"""MiniNex API: shared market references, separate PAPER and owner-scoped LIVE."""
 from contextlib import asynccontextmanager
 import asyncio
 import math
@@ -237,17 +237,26 @@ app.add_middleware(
 @app.get("/")
 def home():
     return {"app": "MiniNex", "version": "0.8.6", "status": "online",
-            "trading": "disabled", "paper_auto": "enabled", "real_orders": False}
+            "trading": "disabled", "paper_auto": "enabled", "real_orders": False,
+            "legacy_flags_scope":"PUBLIC_DEMO_ONLY",
+            "system_status_endpoint":"/api/system/status"}
+
+
+@app.get("/api/system/status")
+def system_status():
+    from .system_status import public_system_status
+    return JSONResponse(public_system_status(),headers={"Cache-Control":"no-store"})
 
 
 @app.get("/health")
 def health():
     # Deployment health != independently verified market data.
+    from .system_status import deployed_revision
     result={"status": "ok"}
-    revision=os.getenv("RENDER_GIT_COMMIT", "")
-    if len(revision)==40 and all(c in "0123456789abcdef" for c in revision):
+    revision=deployed_revision()
+    if revision is not None:
         result["build_commit"]=revision
-    return result
+    return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
 
 @app.get("/api/updates/latest")
@@ -440,6 +449,8 @@ def trading_capabilities(authorization: str | None = Header(default=None)):
     verify_privy_bearer(authorization)
     return JSONResponse({
         "mode": "PREPARATION_ONLY",
+        "scope": "LEGACY_ROUTE_PREVIEW_ONLY",
+        "describes_current_owner_live_session": False,
         "real_trading_enabled": False,
         "automated_signing_enabled": False,
         "deposits_enabled": False,

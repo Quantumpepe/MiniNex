@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useSignMessage,useSigners} from '@privy-io/react-auth';
 import {API_BASE} from './data.js';
@@ -20,10 +21,12 @@ export default function LiveBudgetTopup({asset,address,enabled,getAccessToken,la
   const [state,setState]=useState(null);
   const generation=useRef(0);
   const busy=useRef(false);
-  const request=async(path,method='GET',body)=>{
+  const mutation=useRef(0);
+  const request=async(path,method='GET',body,signal)=>{
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw Error('Login required');
-    const response=await fetch(API_BASE+path,{method,cache:'no-store',
+    const response=await fetch(API_BASE+path,{method,cache:'no-store',signal,
       headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},
       ...(body?{body:JSON.stringify(body)}:{})});
     if(!response.ok){
@@ -37,16 +40,16 @@ export default function LiveBudgetTopup({asset,address,enabled,getAccessToken,la
     const id=++generation.current;
     setState(null);
     if(!enabled||!address||!userId)return;
-    const refresh=async()=>{
+    const refresh=async signal=>{
       if(busy.current)return;
+      const version=mutation.current;
       try{
-        const result=await request('/api/live/budget/'+asset);
-        if(id===generation.current&&!busy.current&&result.asset===asset)setState(result);
+        const result=await request('/api/live/budget/'+asset,'GET',undefined,signal);
+        if(!signal.aborted&&version===mutation.current&&id===generation.current&&!busy.current&&result.asset===asset)setState(result);
       }catch{}
     };
-    void refresh();
-    const timer=setInterval(refresh,20000);
-    return()=>{generation.current++;clearInterval(timer);};
+    const stop=startPolling(refresh,20000);
+    return()=>{generation.current++;stop();};
   },[asset,address,enabled,userId,getAccessToken]);
   const confirm=async(pending)=>{
     const result=await confirmLiveBudget({asset,state:pending,address,request,addSigners,signMessage});
@@ -54,6 +57,7 @@ export default function LiveBudgetTopup({asset,address,enabled,getAccessToken,la
   };
   const run=async(action)=>{
     if(busy.current)return;
+    mutation.current++;
     busy.current=true;
     try{await action();}
     catch(error){

@@ -65,6 +65,6 @@ test('native balances remain independently verified and appear in their coin win
   assert.match(setup,/renderCoinBalance\?\.\(opened\)/);
   assert.match(ui,/wallet_missing/);
   assert.match(ui,/setNativeStatus\('failed'\)/);
-  assert.match(ui,/getAccessToken,userId,request/);
+  assert.match(ui,/getAccessToken,userId/);
   assert.doesNotMatch(ui,/mininex-real-trading-activate/);
 });

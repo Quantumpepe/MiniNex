@@ -23,6 +23,13 @@ def test_slow_accounting_cannot_block_signals_and_stop_cancels_all_tasks(monkeyp
             signal_completed.set()
         async def unrelated(self):
             await blocked.wait()
+        class NoNetworkClient:
+            def __init__(self,*args,**kwargs):pass
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):pass
+        # Test scheduling, not platform SSL certificate-store initialization.
+        monkeypatch.setattr(worker.httpx,"AsyncClient",NoNetworkClient)
+        monkeypatch.setattr(worker,"prepare_owner_evm_references",idle)
         monkeypatch.setattr(worker.asyncio, "sleep", fast_sleep)
         monkeypatch.setattr(worker, "evm_auto_worker_enabled", lambda: True)
         monkeypatch.setattr(worker, "_persist_evm_worker_heartbeat", lambda: None)

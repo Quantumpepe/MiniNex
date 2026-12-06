@@ -8,7 +8,8 @@ not these paper events as proof of a real swap.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import os
 import math
 from typing import Any
 
@@ -66,6 +67,15 @@ def evaluate_coin_strategy(
         raise ValueError("A strategy evaluation cannot emit multiple orders")
     event = None
     if difference:
+        # Capture the decision's context before persistence. Never infer the
+        # mode of old fills from a session's current (mutable) preferences.
+        context = {"schema": 1, "scope": "PAPER_AUTOMATIC_DECISION",
+                   "mode": portfolio.strategy_mode, "horizon": horizon,
+                   "rules": asdict(engine.rules), "costs": asdict(engine.costs)}
+        commit = os.getenv("RENDER_GIT_COMMIT", "")
+        if len(commit) == 40 and all(c in "0123456789abcdef" for c in commit):
+            context["build_commit"] = commit
+        portfolio.trade_history[-1]["decision_context"] = context
         event = dict(portfolio.trade_history[-1])
         if (event.get("asset") != asset or event.get("real_trade") is not False
                 or event.get("kind") not in ("PAPER_BUY", "PAPER_SELL")):

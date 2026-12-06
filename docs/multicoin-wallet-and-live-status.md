@@ -1,5 +1,7 @@
 # Multi-Coin-Wallet und tatsächlicher Live-Stand
 
+**Historischer Auditstand, nicht der aktuelle globale Funktionsstatus.** Aktuelle Einordnung: [Status und Healthcheck](status-health-package-5.md).
+
 Stand: 14. November 2026. Quellcodeprüfung, keine Behauptung einer erfolgreichen Echtgeld-Ausführung oder einer geprüften Produktionskonfiguration.
 
 ## Gelieferte Wallet-Integration
