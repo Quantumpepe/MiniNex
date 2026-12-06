@@ -84,7 +84,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
       </div>
       <div className="compact-wallet-curve">
         {authenticated&&chart
-          ? <><svg viewBox="0 0 200 50" role="img" aria-label={chartLabel} preserveAspectRatio="none">
+          ? <svg viewBox="0 0 200 50" role="img" aria-label={chartLabel} preserveAspectRatio="none">
               <defs><linearGradient id="paper-equity-fill" x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0%" stopColor={color} stopOpacity=".24"/>
                 <stop offset="100%" stopColor={color} stopOpacity="0"/>
@@ -93,7 +93,6 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
               <path d={chart.line} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
               <circle cx="192" cy={chart.lastY} r="3.5" fill={color}/>
             </svg>
-              {!paperMode&&chart.hasGaps&&<span className="privy-wallet-description">{lang==='de'?'Für einzelne Zeiträume fehlen Messwerte.':'Measurements are missing for some periods.'}</span>}</>
           : summary?.valuationAvailable?<small className="compact-wallet-chart-empty">{collecting}</small>:null}
       </div>
     </div>
