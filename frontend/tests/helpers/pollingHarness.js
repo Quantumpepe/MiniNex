@@ -24,4 +24,3 @@ export function effect(file,bindings,index=0){
   assert.ok(end>start);
   return new Function(...Object.keys(bindings),source.slice(start,end))(...Object.values(bindings));
 }
-
