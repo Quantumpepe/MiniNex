@@ -1517,6 +1517,17 @@ def owner_evm_permission_status(
                  "X-Content-Type-Options":"nosniff"})
 
 
+@app.get("/api/wallet/wrapped-conversion-status/{asset}")
+def wrapped_conversion_status(
+    asset: Literal["ETH", "BNB", "POL", "AVAX"],
+    authorization: str | None = Header(default=None),
+):
+    from .wrapped_conversion_status import get_wrapped_conversion_status
+    did = verify_privy_bearer(authorization)["user_id"]
+    return JSONResponse(get_wrapped_conversion_status(did, asset=asset),
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/api/live/evm/order-status/{asset}")
 def owner_evm_order_status(
     asset: Literal["ETH","BNB","POL","AVAX","LINK","QNT","UNI","ARB","BTC","XRP","SOL","TRX"],
