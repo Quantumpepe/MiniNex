@@ -1,4 +1,5 @@
-// Twelve approved MiniNex display assets. Only BTC/ETH have PAPER settings.
+// Twelve assets. paperSettingsReady selects the legacy BTC/ETH layout.
+// Other coins have separate PAPER controls; this flag is NOT LIVE readiness.
 // Showing a coin never authorizes deposits, wallet transfers or live trades.
 // LINK/UNI are Ethereum ERC-20s; ARB is an ERC-20 on Arbitrum One.
 // ARB (Arbitrum) replaces previous ADA (Cardano) — EVM-compatible, Privy-ready.

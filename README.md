@@ -1,4 +1,33 @@
-# MiniNex V0.6 — BTC/ETH paper AUTO + Android/iOS app
+# MiniNex — separate LIVE and PAPER trading
+
+Current implementation as of 6 December 2026: twelve market assets, owner-scoped
+LIVE routes and persistent private PAPER sessions. Shared verified market data
+does not imply shared capital, execution, accounting or history. LIVE availability
+depends on owner consent, session state, balances and fresh execution evidence.
+The React/Capacitor app includes Privy wallets and a web-only OTA updater.
+The 5% profitable-realized-trade fee model is unchanged.
+
+- `/health` reports process liveness and deployed commit; it does not query
+  databases, wallets or providers, and does not verify a trading session.
+- `/api/system/status` describes service scope, separately from owner readiness.
+- `/` retains deprecated public-demo flags for compatibility; they do not
+  describe whether a user's LIVE session is enabled.
+- `/api/trading/capabilities` is a legacy preparation preview. Current LIVE
+  state comes from authenticated owner/session/permission endpoints.
+- Backend API version, OTA version and native ABI are distinct identifiers.
+- Private PAPER sessions persist; public demo portfolios are separate.
+
+See [status and health semantics](docs/status-health-package-5.md) and
+[mobile setup](frontend/README.md). A visible wallet, a price or HTTP 200 does
+not authorize a trade. Device/on-chain execution requires separate evidence.
+
+## Historical development notes (not current global status)
+
+The following version/stage sections document earlier milestones. Statements
+such as “still disabled” and “future integration” apply to that stage or the
+public demo, not all current private sessions.
+
+## V0.6 — BTC/ETH paper AUTO + Android/iOS app
 
 Independent BTC/ETH market monitoring and **simulated**, paper-only AUTO
 strategy. The local Capacitor mobile project is in [frontend/](frontend/README.md).

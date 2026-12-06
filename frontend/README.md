@@ -1,13 +1,14 @@
-# MiniNex V0.6 — installable Android/iOS app project
+# MiniNex — installable Android/iOS app project
 
 MiniNex runs as a local **Capacitor 8** app (React/Vite). Android and iOS package
 compiled `frontend/dist` files into their native WebView. **No Render Static Site
-is used or needed.** The existing read-only public paper API remains on Render.
+is used or needed.** Render serves shared market data and separate private LIVE/PAPER APIs.
 Its address is technically discoverable through network inspection, never a secret.
 
 ## Important
-- **PAPER-ONLY DEMO**, no real money, wallets, deposits, signatures, user balances,
-  real trading, or private API credentials.
+- Privy wallets and owner-authorized LIVE routes coexist with separate PAPER
+  simulation. Wallet access or a displayed price alone never authorizes a trade.
+  Private provider/signing credentials remain server-side.
 - DE and EN are selectable in Settings.
 - The temporary test application ID is `com.mininex.preview`. Choose an ID you own
   before signing/releasing to either app store.
