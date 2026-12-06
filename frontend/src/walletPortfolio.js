@@ -35,7 +35,7 @@ export function summarizeVerifiedWalletPortfolio(sources,markets,syncedAt,now=Da
   const wrapped=evmResponse?.wrapped_assets||null;
   const native=validNativeBalanceResponse(sources.native)?sources.native.assets:null;
   if(!core&&!evm&&!native)return null;
-  let amountUSD=0, incomplete=!core||!evm||!native, positiveUnpriced=0, priced=0, verifiedZeros=0;
+  let amountUSD=0, incomplete=!core||!evm||!native, positiveUnpriced=0, priced=0;
   const holdings=[],coverage=[];
   const read=(asset,entry,price)=>{
     if(!entry){incomplete=true;coverage.push(asset+':missing');return;}
@@ -45,7 +45,7 @@ export function summarizeVerifiedWalletPortfolio(sources,markets,syncedAt,now=Da
     const quantity=Number(entry.balance);
     if(!Number.isFinite(quantity)||quantity<0){incomplete=true;coverage.push(asset+':unknown');return;}
     const parts=entry.coverage||'full';
-    if(quantity===0){verifiedZeros++;coverage.push(asset+':'+parts);return;}
+    if(quantity===0){coverage.push(asset+':'+parts);return;}
     if(price===null){incomplete=true;positiveUnpriced++;coverage.push(asset+':unpriced');return;}
     const value=quantity*price;
     if(!Number.isFinite(value)||value<0){incomplete=true;positiveUnpriced++;coverage.push(asset+':unpriced');return;}
@@ -74,9 +74,6 @@ export function summarizeVerifiedWalletPortfolio(sources,markets,syncedAt,now=Da
     equity:priced>0||(!incomplete&&positiveUnpriced===0)?Math.round(amountUSD*100)/100:null,
     observedEquityUsd:priced>0||(!incomplete&&positiveUnpriced===0)?amountUSD:null,
     valuationAvailable:priced>0||(!incomplete&&positiveUnpriced===0),
-    // Display-only subtotal: unknown sources remain unknown and must not
-    // create a zero valuation/history observation or replace a cached total.
-    displayZeroSubtotal:verifiedZeros>0&&priced===0&&positiveUnpriced===0,
     incomplete,holdings,positiveUnpriced,coverage:coverage.join('|'),
     assetCount:holdings.length,mode:'LIVE_WALLET',currency:'USD',
   };

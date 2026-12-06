@@ -1,47 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {summarizeVerifiedWalletPortfolio} from '../src/walletPortfolio.js';
-import {appendLiveEquity} from '../src/livePortfolioHistory.js';
-
-function core(balance='0',status='verified') {
-  return {mode:'VERIFIED_READ_ONLY',wallet_ownership_verified:true,
-    real_trading_enabled:false,automatic_signing_enabled:false,
-    wallet_funds_used_for_paper:false,pricing:'NATIVE_UNITS_ONLY',wallets:{},
-    balances:Object.fromEntries(['BTC','ETH','USDC','USDT'].map(asset=>[asset,{
-      network:asset==='BTC'?'bitcoin-mainnet':'ethereum-mainnet',
-      status,balance:status==='verified'?balance:null,
-    }]))};
-}
-
-test('verified empty subset can display zero without fabricating a total or history',()=>{
-  const r=summarizeVerifiedWalletPortfolio({core:core()}, {}, Date.now());
-  assert.equal(r.displayZeroSubtotal,true);
-  assert.equal(r.incomplete,true);
-  assert.equal(r.valuationAvailable,false);
-  assert.equal(r.equity,null);
-  assert.equal(r.observedEquityUsd,null);
-  assert.deepEqual(appendLiveEquity([],r,Date.now()),[]);
+import {walletValueDisplay} from '../src/walletValueDisplay.js';
+test('complete empty and funded wallets display their values',()=>{
+  for(const equity of [0,123.45]) assert.deepEqual(walletValueDisplay({valuationAvailable:true,incomplete:false,equity},'ready','de'),{value:equity,message:''});
 });
-
-for(const status of ['unavailable','wallet_missing'])
-  test(`${status} sources are not proof of verified zero balances`,()=>{
-    const r=summarizeVerifiedWalletPortfolio({core:core(null,status)}, {}, Date.now());
-    assert.equal(r.displayZeroSubtotal,false);
-    assert.equal(r.valuationAvailable,false);
-  });
-
-test('a known positive but unpriced holding prevents the zero display',()=>{
-  const c=core();c.balances.BTC.balance='0.01';
-  const r=summarizeVerifiedWalletPortfolio({core:c},{},Date.now());
-  assert.equal(r.displayZeroSubtotal,false);
-  assert.equal(r.positiveUnpriced,1);
-  assert.equal(r.equity,null);
+test('incomplete zero and positive balances never masquerade as totals',()=>{
+  for(const equity of [0,25,null]) {
+    const display=walletValueDisplay({valuationAvailable:true,incomplete:true,equity},'partial','de');
+    assert.equal(display.value,null);
+    assert.equal(display.message,'Guthaben derzeit nicht vollständig abrufbar');
+  }
 });
-
-test('a valued holding continues to show its actual subtotal',()=>{
-  const c=core();c.balances.USDC.balance='25';
-  const r=summarizeVerifiedWalletPortfolio({core:c},{},Date.now());
-  assert.equal(r.displayZeroSubtotal,false);
-  assert.equal(r.equity,25);
-  assert.equal(r.valuationAvailable,true);
+test('initial reads show loading, not zero',()=>{
+  assert.deepEqual(walletValueDisplay(null,'loading','de'),{value:null,message:'Guthaben wird geladen'});
+});
+test('previous complete value is explicitly marked as last known',()=>{
+  assert.deepEqual(walletValueDisplay({valuationAvailable:true,incomplete:false,equity:42,cached:true,missingCoverage:'ETH'},'partial','de'),{value:42,message:'Letzter bekannter Stand'});
 });
