@@ -27,6 +27,8 @@ No merge, deployment, OTA publication, real transaction or strategy change.
 11. Applied polling to home history, market/status reads and chart reads; charts
     load only on overview. Fresh WebSocket data suppresses redundant price REST
     requests; an older in-flight REST response cannot overwrite a newer stream.
+    Removed the unused public demo-trade fetch: the home view already obtains
+    its PAPER trades separately from account-scoped history.
 12. Added runtime frontend tests, authenticated endpoint/connection tests and an
     ephemeral PostgreSQL savepoint-recovery test; updated PR and living Space.
 
@@ -60,4 +62,6 @@ and the Space.
 Local frontend tests use Node 24 on Windows, while CI uses Node 22 on Linux.
 Two local issues require separate reporting: missing installed `bitcoinjs-lib`
 and ICU rendering a curly rather than straight Swiss grouping apostrophe.
+Both were reproduced on the unchanged package-3 baseline: 388 passed, two
+failed versus 393 passed and the same two failures after the five new tests.
 Neither product formatting nor wallet dependencies are changed by this package.

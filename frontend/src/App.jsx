@@ -148,7 +148,6 @@ function useMiniNexData(asset, refreshNonce, paperVisible, historyVisible) {
   const [market,setMarket]=useState(null);
   const [paper,setPaper]=useState(null);
   const [history,setHistory]=useState([]);
-  const [trades,setTrades]=useState([]);
   const [connected,setConnected]=useState(false);
   const [paperError,setPaperError]=useState(false);
   const [syncedAt,setSyncedAt]=useState(0);
@@ -199,24 +198,19 @@ function useMiniNexData(asset, refreshNonce, paperVisible, historyVisible) {
 
   useEffect(()=>{
     let live=true;
-    setHistory([]);setTrades([]);
+    setHistory([]);
     if(!historyVisible)return;
     const sync=async signal=>{
       try{
-        const hasPaper=paperVisible&&coinBySymbol(asset)?.paperSettingsReady;
-        const [h,r]=await Promise.all([
-          getJson(`/api/market/history/${asset}?limit=3600`,signal),
-          hasPaper?getJson(`/api/paper/trades/${asset}?limit=50`,signal):Promise.resolve(null),
-        ]);
+        const h=await getJson(`/api/market/history/${asset}?limit=3600`,signal);
         if(!live||signal.aborted) return;
         setHistory(Array.isArray(h?.points)?h.points:[]);
-        if(hasPaper&&r?.mode==='PAPER_AUTO_DEMO'&&r.real_trading_enabled===false) setTrades(Array.isArray(r?.trades)?r.trades:[]);
       } catch { /* missing history is not a crash */ }
     };
     const stop=startPolling(sync,12000);
     return()=>{live=false;stop();};
-  },[asset,refreshNonce,paperVisible,historyVisible]);
-  return {market,paper,history,trades,connected,paperError,syncedAt};
+  },[asset,refreshNonce,historyVisible]);
+  return {market,paper,history,connected,paperError,syncedAt};
 }
 
 /** Private PAPER-only portfolio snapshots for the compact Home card. */
