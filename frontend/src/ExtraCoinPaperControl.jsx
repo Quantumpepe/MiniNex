@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import {formatMoney,formatSigned as formatDisplaySigned} from './data.js';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {API_BASE} from './data.js';
@@ -19,6 +20,7 @@ export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
 
   const fetchOne=useCallback(async(signal)=>{
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw Error('Login required');
     const paperPath=['BTC','ETH'].includes(asset)?'/api/user-paper/':'/api/extra-paper/';
     const livePath=liveMode?liveOwnerSessionPath(asset):null;
@@ -54,14 +56,16 @@ export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
       return;
     }
     const controller=new AbortController();
+    const deadline=setTimeout(()=>controller.abort(),30000);
     fetchOne(controller.signal).then(result=>{
-      if(request===activeRef.current)setData(result);
+      if(request===activeRef.current&&!controller.signal.aborted)setData(result);
     }).catch(()=>{
       if(request===activeRef.current)setFailed(true);
     }).finally(()=>{
+      clearTimeout(deadline);
       if(request===activeRef.current)setLoading(false);
     });
-    return()=>{activeRef.current++;controller.abort();};
+    return()=>{activeRef.current++;controller.abort();clearTimeout(deadline);};
   },[asset,enabled,getAccessToken,fetchOne]);
 
   // Only a selected, already ACTIVE (or pending-exit) account is polled.
@@ -69,22 +73,22 @@ export default function ExtraCoinPaperControl({asset,t,enabled,getAccessToken,
   useEffect(()=>{
     if(!enabled||!data||!(['ACTIVE','EXIT_PENDING'].includes(data.status)||data.pause_exit_pending))return;
     let alive=true;
-    let inFlight=false;
-    const poll=async()=>{
-      if(!alive||inFlight||busyRef.current||document.hidden)return;
-      inFlight=true;
+    const poll=async signal=>{
+      if(!alive||busyRef.current)return;
       const version=mutationRef.current;
       try{
-        const result=await fetchOne();
-        if(alive&&!busyRef.current&&version===mutationRef.current)
-          setData(result);
+        const result=await fetchOne(signal);
+        if(alive&&!signal.aborted&&!busyRef.current&&version===mutationRef.current){
+          setData(result);setFailed(false);
+        }
       }catch{
-        if(alive&&!busyRef.current&&version===mutationRef.current)
+        if(alive&&!document.hidden&&!busyRef.current&&version===mutationRef.current)
           setFailed(true);
-      }finally{inFlight=false;}
+      }
     };
-    const timer=setInterval(poll,20000);
-    return()=>{alive=false;clearInterval(timer);};
+    // Initial load already fetched the state; resume still refreshes immediately.
+    const stop=startPolling(poll,20000,{immediate:false});
+    return()=>{alive=false;stop();};
   },[asset,enabled,data?.status,data?.pause_exit_pending,fetchOne]);
 
   const command=async action=>{

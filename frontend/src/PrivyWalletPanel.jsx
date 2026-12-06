@@ -517,7 +517,7 @@ function ConnectedPrivyWallet({t,lang,marketSnapshot,syncedAt,paperAvailable=tru
       </div> : null;
 
   const renderSessionControls = asset =>
-    <AssetPaperControl asset={asset} t={t} getAccessToken={getAccessToken}
+    <AssetPaperControl key={user?.id+':'+asset} asset={asset} t={t} getAccessToken={getAccessToken}
       enabled={identityStatus==='verified' && databaseStatus==='stored'}/>;
 
   return <section className="panel privy-panel">

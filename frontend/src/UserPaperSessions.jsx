@@ -1,4 +1,5 @@
-import React, {useCallback,useEffect,useState} from 'react';
+import {startPolling} from './polling.js';
+import React, {useCallback,useEffect,useRef,useState} from 'react';
 import {usePrivy} from '@privy-io/react-auth';
 import {API_BASE,formatTimestamp,formatNumber,formatSigned,formatMoney} from './data.js';
 import {PRIVY_APP_ID} from './privyConfig.js';
@@ -8,19 +9,23 @@ const ASSETS=['BTC','ETH'];
 const empty={status:'NOT_STARTED',paper_only:true,trades:[]};
 
 function PersonalDemo({t,lang,paperAvailable=true}) {
-  const {ready,authenticated,getAccessToken}=usePrivy();
+  const {ready,authenticated,user,getAccessToken}=usePrivy();
+  const did=user?.id||null;
+  const mutation=useRef(0),busyRef=useRef(false);
   const [asset,setAsset]=useState('BTC');
   const [data,setData]=useState({BTC:empty,ETH:empty});
   const [status,setStatus]=useState('idle');
+  const [dataDid,setDataDid]=useState(null);
   const [busy,setBusy]=useState(false);
   // Availability comes from App: BTC/ETH PAPER is independent of the
   // global LIVE switch. A temporary duplicate request cannot hide this panel.
 
-  const fetchOne=useCallback(async current=>{
+  const fetchOne=useCallback(async (current,signal)=>{
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw new Error('Authentication required');
     const response=await fetch(API_BASE+'/api/user-paper/'+current,{
-      headers:{Authorization:'Bearer '+token,Accept:'application/json'},cache:'no-store'
+      headers:{Authorization:'Bearer '+token,Accept:'application/json'},cache:'no-store',signal
     });
     if(!response.ok)throw new Error('Session unavailable');
     const result=await response.json();
@@ -30,36 +35,28 @@ function PersonalDemo({t,lang,paperAvailable=true}) {
   },[getAccessToken]);
 
   useEffect(()=>{
-    if(!ready||!authenticated||!paperAvailable){setData({BTC:empty,ETH:empty});setStatus('idle');return;}
+    setData({BTC:empty,ETH:empty});setStatus('idle');
+    if(!ready||!authenticated||!paperAvailable||!did)return;
     let active=true;
     setStatus('loading');
-    Promise.all(ASSETS.map(fetchOne)).then(rows=>{
-      if(active){setData({BTC:rows[0],ETH:rows[1]});setStatus('ready');}
-    }).catch(()=>{if(active)setStatus('failed');});
-    return()=>{active=false;};
-  },[ready,authenticated,fetchOne,paperAvailable]);
-
-  // Live UI refresh only; strategy execution remains fully server-side.
-  useEffect(()=>{
-    if(!ready||!authenticated||!paperAvailable)return;
-    let cancelled=false;
-    let inFlight=false;
-    const refresh=async()=>{
-      if(inFlight||busy)return;
-      inFlight=true;
+    const refresh=async signal=>{
+      if(busyRef.current)return;
+      const version=mutation.current;
       try{
-        const rows=await Promise.all(ASSETS.map(fetchOne));
-        if(!cancelled)setData({BTC:rows[0],ETH:rows[1]});
-      }catch{
-        // Keep the last proven simulation state during brief network errors.
-      }finally{inFlight=false;}
+        const results=await Promise.allSettled(ASSETS.map(coin=>fetchOne(coin,signal)));
+        if(results.some(r=>r.status==='rejected'))throw Error('Session unavailable');
+        if(active&&!signal.aborted&&!busyRef.current&&version===mutation.current){
+          setDataDid(did);setData({BTC:results[0].value,ETH:results[1].value});setStatus('ready');
+        }
+      }catch{if(active&&!document.hidden&&!busyRef.current&&version===mutation.current)setStatus('failed');}
     };
-    const timer=setInterval(refresh,20000);
-    return()=>{cancelled=true;clearInterval(timer);};
-  },[ready,authenticated,fetchOne,busy,paperAvailable]);
+    const stop=startPolling(refresh,20000);
+    return()=>{active=false;stop();};
+  },[ready,authenticated,fetchOne,paperAvailable,did]);
 
   const command=async action=>{
-    if(busy||!ready||!authenticated)return;
+    if(busyRef.current||!ready||!authenticated)return;
+    mutation.current++;busyRef.current=true;
     setBusy(true);
     try{
       const token=await getAccessToken();
@@ -73,12 +70,12 @@ function PersonalDemo({t,lang,paperAvailable=true}) {
       if(result?.asset!==asset||result?.paper_only!==true||
          result?.wallet_funds_used!==false||result?.real_trading_enabled!==false)
         throw new Error('Invalid response');
-      setData(previous=>({...previous,[asset]:result}));
+      setDataDid(did);setData(previous=>({...previous,[asset]:result}));
       setStatus('ready');
     }catch{setStatus('failed');}
-    finally{setBusy(false);}
+    finally{busyRef.current=false;setBusy(false);}
   };
-  const current=data[asset]||empty;
+  const current=(dataDid===did?data[asset]:empty)||empty;
   const position=current.position||{};
   // Always show the started session's actual virtual USD capital, never
   // guess 5000 from the wallet balance or from a paper preference.
@@ -150,10 +147,11 @@ function PersonalDemo({t,lang,paperAvailable=true}) {
       {hasVirtualBudget&&['ACTIVE','PAUSED'].includes(current.status)&&
         <BudgetTopup asset={asset} budget={initialBudget} lang={lang} enabled={authenticated} busy={busy}
           onAdd={async(extra,budget)=>{
-            setBusy(true);
+            if(busyRef.current)return;
+            mutation.current++;busyRef.current=true;setBusy(true);
             try{const result=await paperTopup({asset,extra,budget,getAccessToken});
-              setData(old=>({...old,[asset]:result}));}
-            finally{setBusy(false);}
+              setDataDid(did);setData(old=>({...old,[asset]:result}));}
+            finally{busyRef.current=false;setBusy(false);}
           }}/>}
       <div className="personal-paper-controls">
         {current.status==='NOT_STARTED'&&<button type="button" disabled={busy||status==='loading'}
@@ -165,9 +163,10 @@ function PersonalDemo({t,lang,paperAvailable=true}) {
           onClick={()=>command('resume')}>{t.personalDemoResume}</button>}
         {status==='failed'&&<button type="button" disabled={busy}
           onClick={async()=>{
-            setBusy(true);
-            try{const result=await fetchOne(asset);setData(old=>({...old,[asset]:result}));setStatus('ready');}
-            catch{setStatus('failed');}finally{setBusy(false);}
+            if(busyRef.current)return;
+            mutation.current++;busyRef.current=true;setBusy(true);
+            try{const result=await fetchOne(asset);setDataDid(did);setData(old=>({...old,[asset]:result}));setStatus('ready');}
+            catch{setStatus('failed');}finally{busyRef.current=false;setBusy(false);}
           }}>{t.privyBudgetReload}</button>}
       </div>
       {!!current.trades?.length&&<div className="tax-activity-list">

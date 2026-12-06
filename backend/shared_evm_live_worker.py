@@ -276,6 +276,28 @@ def exact_user_coin_live_amount(
         return None
 
 
+async def prepare_owner_evm_references(row:dict,*,market)->None:
+    """Warm public USD evidence only, outside the owner execution lock.
+
+    No wallet/RPC balances, nonce, executable quote, database write, reservation,
+    grant or transaction is prepared here. The execution tick independently
+    recomputes the signal and validates original provider timestamps after RPC.
+    """
+    row=_trusted_live_session(row)
+    asset=row["asset"]
+    # Do not delay owner exits or staged routes with an unused reference read.
+    if row.get("session_status")=="EXIT_PENDING" or asset in _CROSS_EVM:
+        return
+    signal=(verified_live_native_momentum if asset in ("BTC","XRP","SOL","TRX")
+            else verified_live_evm_momentum)
+    decision=signal(market,asset=asset,now=time.time(),horizon=row["horizon"])
+    if decision["action"]=="WAIT" or (asset in _NATIVE and decision["action"]=="SELL"):
+        return
+    # Existing shared provider HTTP timeouts govern this read. Do not cancel a
+    # shared refresh merely because another owner's execution already finished.
+    await fetch_evm_policy_reference_rates(asset,row["stable"])
+
+
 @coordinate_owner
 async def execute_owner_evm_live_tick(
     row:dict,*,market,client:httpx.AsyncClient,
@@ -685,7 +707,9 @@ class SharedEvmLiveWorker:
         async with httpx.AsyncClient(timeout=httpx.Timeout(12),follow_redirects=False) as client:
             async def execute(row):
                 await execute_owner_evm_live_tick(row,market=self.market,client=client)
-            dispatch=LiveSessionDispatch(execute,evm_auto_worker_enabled)
+            async def prepare(row):
+                await prepare_owner_evm_references(row,market=self.market)
+            dispatch=LiveSessionDispatch(execute,evm_auto_worker_enabled,prepare)
             try:
                 while True:
                     started=time.monotonic()

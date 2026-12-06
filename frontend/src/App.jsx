@@ -223,8 +223,7 @@ function usePaperPortfolioHome(paperVisible,refreshNonce,scope,homeVisible){
     summary:null,samples:[],status:'idle',scope:null,did:null,
   });
   useEffect(()=>{
-    let active=true,inFlight=false;
-    const controllers=new Set();
+    let active=true;
     const cached=paperVisible&&homeVisible&&ready&&authenticated&&did
       ?readObservedPaperEquity(did,scope):[];
     setState({summary:null,samples:cached,status:'idle',scope,did});
@@ -235,18 +234,14 @@ function usePaperPortfolioHome(paperVisible,refreshNonce,scope,homeVisible){
       return()=>{active=false;};
     }
     setState({summary:null,samples:cached,status:'loading',scope,did});
-    const sync=async()=>{
-      if(!active||inFlight||document.hidden)return;
-      inFlight=true;
-      const controller=new AbortController();
-      controllers.add(controller);
+    const sync=async signal=>{
       try{
         const token=await paperTokenRef.current();
-        if(!active||controller.signal.aborted)return;
+        if(!active||signal.aborted)return;
         if(!token)throw Error('Login required');
         const fetchOne=async path=>{
           const response=await fetch(API_BASE+path,{
-            method:'GET',cache:'no-store',signal:controller.signal,
+            method:'GET',cache:'no-store',signal,
             headers:{Authorization:'Bearer '+token,Accept:'application/json'},
           });
           if(!response.ok)throw Error('Portfolio source unavailable');
@@ -255,39 +250,39 @@ function usePaperPortfolioHome(paperVisible,refreshNonce,scope,homeVisible){
         const coreCoins=scope==='ALL'?['BTC','ETH']:
           ['BTC','ETH'].includes(scope)?[scope]:[];
         const needExtra=scope==='ALL'||!coreCoins.length;
-        const results=await Promise.all([
+        const settled=await Promise.allSettled([
           ...coreCoins.map(async coin=>[coin,await fetchOne('/api/user-paper/'+coin)]),
           ...(needExtra?[fetchOne('/api/extra-paper/comparison')]:[]),
         ]);
-        if(!active||controller.signal.aborted)return;
+        if(!active)return;
+        if(signal.aborted){
+          if(signal.reason?.name==='TimeoutError')throw signal.reason;
+          return;
+        }
+        if(settled.some(r=>r.status==='rejected'))throw Error('Portfolio source unavailable');
+        const results=settled.map(r=>r.value);
         const core=Object.fromEntries(results.filter(Array.isArray));
         const extra=needExtra?results.at(-1):null;
         const summary=summarizeHomePaperPortfolio(core,extra,scope);
         // A never-started coin is empty; malformed/rejected sources are not
         // silently converted into a fictional wallet balance.
         setState(previous=>{
-          if(!active)return previous;
+          if(!active||signal.aborted)return previous;
           const samples=appendObservedPaperEquity(
             previous.scope===scope&&previous.did===did?
               previous.samples:cached,summary);
           return {summary,samples,status:'ready',scope,did};
         });
       }catch{
-        if(active)setState(previous=>({
+        if(active&&!document.hidden)setState(previous=>({
           summary:null,
           samples:previous.scope===scope&&previous.did===did?previous.samples:cached,
           status:'error',scope,did,
         }));
-      }finally{controllers.delete(controller);inFlight=false;}
+      }
     };
-    sync();
-    const interval=window.setInterval(sync,20000);
-    return()=>{
-      active=false;
-      window.clearInterval(interval);
-      for(const controller of controllers)controller.abort();
-      controllers.clear();
-    };
+    const stop=startPolling(sync,20000);
+    return()=>{active=false;stop();};
   },[paperVisible,homeVisible,ready,authenticated,did,refreshNonce,scope]);
   // Persist only actual, account-scoped virtual portfolio observations.
   // A new OTA/app view restores history without assuming a green starting point.
