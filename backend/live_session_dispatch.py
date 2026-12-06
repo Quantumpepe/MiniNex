@@ -23,6 +23,7 @@ class LiveSessionDispatch:
         self.slots = slots
         self.pending = OrderedDict()
         self.tasks = {}
+        self.preparations = {}
         self.closed = False
 
     def submit(self, rows):
@@ -98,28 +99,33 @@ class LiveSessionDispatch:
         # Start the first coin immediately. Warming its references first would
         # serialize price latency before its existing parallel wallet reads.
         pending = list(keys[1:])
-        tasks = {key:asyncio.create_task(self._prepare_key(key), name="mininex-live-reference")
-                 for key in pending}
-        try:
-            if keys:
-                yield keys[0]
-            while pending:
-                # Prefer ready references, but NEVER wait for optional warming.
-                key=next((key for key in pending if tasks[key].done()),pending[0])
-                pending.remove(key)
-                yield key
-        finally:
-            for task in tasks.values():
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks.values(), return_exceptions=True)
+        tasks = {}
+        for key in pending:
+            task=self.preparations.get(key)
+            if task is None:
+                task=asyncio.create_task(self._prepare_key(key),name="mininex-live-reference")
+                self.preparations[key]=task
+                task.add_done_callback(lambda done,k=key:self.preparations.pop(k,None))
+            tasks[key]=task
+        if keys:
+            yield keys[0]
+        while pending:
+            # Prefer ready references, but NEVER wait for optional warming.
+            key=next((key for key in pending if tasks[key].done()),pending[0])
+            pending.remove(key)
+            yield key
+        # Let shared provider refreshes finish under their own HTTP timeouts.
+        # Cancelling them when an owner finishes could invalidate the shared
+        # cache and impose its retry cooldown on unrelated LIVE consumers.
+        # They are coalesced by key, concurrency-bounded and awaited on stop.
 
     async def stop(self):
         self.closed = True
         self.pending.clear()
-        tasks = list(self.tasks.values())
+        tasks = list(self.tasks.values())+list(self.preparations.values())
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self.tasks.clear()
+        self.preparations.clear()

@@ -96,6 +96,28 @@ def test_failed_preparation_does_not_skip_original_execution_validation():
     asyncio.run(check())
 
 
+def test_owner_completion_does_not_cancel_shared_refresh_or_duplicate_it_next_scan():
+    async def check():
+        entered=asyncio.Event();release=asyncio.Event();calls=0;cancelled=False
+        async def prepare(r):
+            nonlocal calls,cancelled
+            calls+=1;entered.set()
+            try:await release.wait()
+            except asyncio.CancelledError:cancelled=True;raise
+        async def execute(r):await entered.wait()
+        d=LiveSessionDispatch(execute,lambda:True,prepare)
+        try:
+            for _ in range(2):
+                d.submit([row("ETH"),row()])
+                async with asyncio.timeout(1):
+                    while d.tasks:await asyncio.sleep(0)
+                assert not cancelled and calls==1
+            assert len(d.preparations)==1
+        finally:await d.stop()
+        assert cancelled and not d.preparations
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("action",["BUY","SELL","WAIT"])
 def test_public_reference_warming_can_run_during_owner_lock_without_wallet_access(monkeypatch,action):
     calls=[]

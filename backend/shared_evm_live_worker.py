@@ -293,9 +293,9 @@ async def prepare_owner_evm_references(row:dict,*,market)->None:
     decision=signal(market,asset=asset,now=time.time(),horizon=row["horizon"])
     if decision["action"]=="WAIT" or (asset in _NATIVE and decision["action"]=="SELL"):
         return
-    # Bound optional reads only; never apply a cancellation deadline to a send.
-    async with asyncio.timeout(12):
-        await fetch_evm_policy_reference_rates(asset,row["stable"])
+    # Existing shared provider HTTP timeouts govern this read. Do not cancel a
+    # shared refresh merely because another owner's execution already finished.
+    await fetch_evm_policy_reference_rates(asset,row["stable"])
 
 
 @coordinate_owner

@@ -24,7 +24,7 @@ transaction. Starter and the user's USD35 CoinGecko budget remain constraints.
     on shutdown, and retain one executing operation per owner.
 11. Keep owner locks, fresh signal/time checks, wallet/allowance RPC, original DEX
     quotes, durable atomic capital reservations and 60-second signal IDs intact.
-12. Add 34 backend tests for lifecycle/concurrency, no owner access during warming,
+12. Add 35 backend tests for lifecycle/concurrency, no owner access during warming,
     all-coin exit bypass, schema validation, redirects and secret-free telemetry.
 
 ## What is prepared
@@ -35,7 +35,11 @@ unused optional reads. Preparation never reads wallet balances, sends approval,
 chooses a nonce, reserves capital or constructs an executable quote. Execution
 recomputes its signal and revalidates the original provider timestamps after RPC.
 The first asset retains the original parallel wallet/price read path. Optional
-warm reads have a 12-second deadline; no deadline is applied to send operations.
+warm reads retain the existing provider HTTP timeouts and may finish after the
+owner's execution pass; they are coalesced per queued owner/asset and awaited on
+worker shutdown. Ending a pass must not cancel a shared provider refresh and
+impose its cache retry cooldown on other LIVE consumers. No new deadline is
+applied to send operations.
 This is not general parallel execution of coins sharing Ethereum capital.
 
 ## Measured production baseline
@@ -77,7 +81,7 @@ and [official dashboard report guide](https://support.coingecko.com/articles/895
 
 ## Validation
 
-Focused backend tests: 54 passed. Full local backend/root suite: 5,808 passed,
+Final focused backend tests: 55 passed. The earlier full local backend/root suite: 5,808 passed,
 12 skipped and the same five legacy failures (three old strategy expectations,
 BTC/ETH-only market expectation, version 0.5.0 expectation). A timing-sensitive
 worker-isolation test initially timed out during Windows HTTP-client setup;
