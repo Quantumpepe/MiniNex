@@ -1,5 +1,10 @@
 export const DICTIONARY = {
   en: {
+    addressBookDelete: 'Delete recipient',
+    addressBookDeleteConfirm: 'Delete this saved recipient?',
+    addressBookDeleted: 'Recipient deleted.',
+    addressBookDeleteFailed: 'Recipient could not be deleted.',
+
     addressBookSearch: 'Search name or address',
     addressBookNoMatch: 'No matching recipient',
     addressBookTitle: "Saved recipients",
@@ -675,6 +680,11 @@ export const DICTIONARY = {
     viewHistory: 'Open activity', selected: 'Selected',
   },
   de: {
+    addressBookDelete: 'Empfänger löschen',
+    addressBookDeleteConfirm: 'Diesen gespeicherten Empfänger löschen?',
+    addressBookDeleted: 'Empfänger gelöscht.',
+    addressBookDeleteFailed: 'Empfänger konnte nicht gelöscht werden.',
+
     addressBookSearch: 'Name oder Adresse suchen',
     addressBookNoMatch: 'Kein passender Empfänger',
     addressBookTitle: "Gespeicherte Empfänger",

@@ -22,6 +22,14 @@ export function saveRecipient(user,network,entry,storage=globalThis.localStorage
   next.push({name:entry.name.trim(),address:entry.address});
   storage.setItem(k,JSON.stringify({version:1,entries:next}));return next;
 }
+export function removeRecipient(user,network,address,storage=globalThis.localStorage){
+  const k=key(user,network);
+  if(!k||typeof address!=='string'||!address||!storage)throw Error('Cannot remove address');
+  const same=a=>network.startsWith('evm:')?a.toLowerCase():a;
+  const next=readRecipients(user,network,storage).filter(row=>same(row.address)!==same(address));
+  storage.setItem(k,JSON.stringify({version:1,entries:next}));
+  return next;
+}
 export async function validRecipient(coin,value){
   if(sendAssetSpec(coin))return validSendAddress(value);
   if(coin==='XRP')return validXrplMainnetAddress(value);
