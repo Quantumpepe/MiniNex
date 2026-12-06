@@ -1,3 +1,4 @@
+import RecipientAddress from './RecipientAddress.jsx';
 import React,{useState} from 'react';
 import {usePrivy} from '@privy-io/react-auth';
 import {ownedSolanaWallet} from './nativeCoinAddresses.js';
@@ -70,11 +71,8 @@ export default function SolanaSend({t,enabled,userId,expectedAddress,getAccessTo
       {txSig?<SendCompletion asset="SOL" txid={txSig} userId={userId} getAccessToken={getAccessToken} t={t}/>:<>
       <p className="privy-wallet-description">Solana Mainnet · manual transfers from your SOL wallet</p>
       <form className="mininex-send-form" onSubmit={e=>{e.preventDefault();send();}}>
-        <label><span>{t.walletSendRecipient}</span>
-          <input value={destination} autoComplete="off" spellCheck={false}
-            placeholder="Solana address..." disabled={busy}
-            onChange={e=>setDestination(e.target.value)}/>
-        </label>
+        <RecipientAddress t={t} userId={userId} coin="SOL" value={destination}
+          disabled={busy} placeholder="Solana address..." onChange={setDestination}/>
         <label><span>{t.walletSendAmount} · SOL</span>
           <input value={amount} autoComplete="off" inputMode="decimal"
             placeholder="0.00" disabled={busy}

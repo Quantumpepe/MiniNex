@@ -1,6 +1,7 @@
 import React, {useMemo} from 'react';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {ArrowDownLeft, ArrowUpRight, BarChart3, Bitcoin, Settings2, Wallet} from 'lucide-react';
+import {CHART_WINDOWS,hasDayHistory} from './marketHistoryCache.js';
 import {compactChartData} from './compact.js';
 import {walletValueDisplay} from './walletValueDisplay.js';
 import {paperSparkline} from './paperPortfolio.js';
@@ -18,7 +19,7 @@ function AssetIcon({asset}) {
 
 function MarketChart({history,period,valid,t,asset}) {
   const chart=useMemo(()=>{
-    const data=compactChartData(history,period==='h1'?3600:900);
+    const data=compactChartData(history,CHART_WINDOWS[period]||900);
     if(data.length<2)return null;
     const prices=data.map(p=>Number(p.price_usdt));
     const loRaw=Math.min(...prices),hiRaw=Math.max(...prices);
@@ -30,7 +31,7 @@ function MarketChart({history,period,valid,t,asset}) {
     const line=data.map((p,i)=>(i?'L':'M')+x(p).toFixed(2)+' '+y(p).toFixed(2)).join(' ');
     return {line,area:line+' L288 96 L12 96 Z',last:y(data.at(-1)),color:prices.at(-1)>=prices[0]?'#5af3b4':'#ff9789'};
   },[history,period]);
-  if(!valid||!chart)return <div className="compact-chart-empty"><BarChart3 size={24}/><span>{t.compactNoChart}</span></div>;
+  if(!chart)return <div className="compact-chart-empty"><BarChart3 size={24}/><span>{t.compactNoChart}</span></div>;
   return <svg className="compact-chart-large" viewBox="0 0 300 110" preserveAspectRatio="none" role="img" aria-label={asset+' '+t.compactChartLabel}>
     <defs><linearGradient id="compact-market-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={chart.color} stopOpacity=".28"/><stop offset="100%" stopColor={chart.color} stopOpacity="0"/></linearGradient></defs>
     {[30,60,90].map(y=><line key={y} x1="12" x2="288" y1={y} y2={y} stroke="#28484b" strokeWidth=".5"/>)}
@@ -43,7 +44,7 @@ function MarketChart({history,period,valid,t,asset}) {
 
 function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,status,paperMode=true,realizedReturn=null}) {
   const chart=useMemo(()=>paperMode
-    ?paperSparkline(samples,{recentMs:15*60*1000,allowSingle:true})
+    ?paperSparkline(samples,{allowSingle:true})
     :livePortfolioSparkline(samples),[samples,paperMode]);
   const positive=summary?.pnl!=null&&summary.pnl>=0;
   // PAPER color is based on TOTAL cumulative PnL, not the first/last
@@ -83,7 +84,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
       </div>
       <div className="compact-wallet-curve">
         {authenticated&&chart
-          ? <svg viewBox="0 0 200 50" role="img" aria-label={chartLabel} preserveAspectRatio="none">
+          ? <><svg viewBox="0 0 200 50" role="img" aria-label={chartLabel} preserveAspectRatio="none">
               <defs><linearGradient id="paper-equity-fill" x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0%" stopColor={color} stopOpacity=".24"/>
                 <stop offset="100%" stopColor={color} stopOpacity="0"/>
@@ -92,6 +93,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
               <path d={chart.line} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
               <circle cx="192" cy={chart.lastY} r="3.5" fill={color}/>
             </svg>
+              {!paperMode&&chart.hasGaps&&<span className="privy-wallet-description">{lang==='de'?'Für einzelne Zeiträume fehlen Messwerte.':'Measurements are missing for some periods.'}</span>}</>
           : summary?.valuationAvailable?<small className="compact-wallet-chart-empty">{collecting}</small>:null}
       </div>
     </div>
@@ -136,7 +138,7 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
       markets={marketSnapshot} syncedAt={syncedAt} kind="home"
       onSelect={symbol=>{
         if(coinBySymbol(symbol)){
-          setAsset(symbol);setPeriod('m15');
+          setAsset(symbol);
         }
       }}/>
     <section className="compact-main-chart" aria-label={t.market}>
@@ -145,9 +147,12 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
         <div className="compact-period" aria-label={t.compactChartPeriod}>
           <button type="button" className={period==='m15'?'on':''} aria-pressed={period==='m15'} onClick={()=>setPeriod('m15')}>15m</button>
           <button type="button" className={period==='h1'?'on':''} aria-pressed={period==='h1'} onClick={()=>setPeriod('h1')}>1h</button>
+          <button type="button" className={period==='d1'?'on':''} aria-pressed={period==='d1'} onClick={()=>setPeriod('d1')}>24h</button>
         </div>
       </div>
       <div className="compact-chart-price"><strong>{formatAssetMoney(selected?.price_usdt,asset,lang)}</strong><span className={change!=null?(Number(change)>=0?'text-positive':'text-negative'):''}>{formatChange(change)} <small>24h</small></span></div>
+      {!valid&&history.length>1&&<small className="tiny-muted">{lang==='de'?'Gespeicherter Verlauf · Live-Kurs nicht verfügbar':'Saved history · live price unavailable'}</small>}
+      {period==='d1'&&!hasDayHistory(history)&&<small className="tiny-muted">{t.historyLimit}</small>}
       <MarketChart history={history} period={period} valid={valid} t={t} asset={asset}/>
       <div className="compact-chart-footer">
         <span>{t.reference}</span><b>{formatAssetMoney(valid?selected?.reference_price_usd:null,asset,lang)}</b>

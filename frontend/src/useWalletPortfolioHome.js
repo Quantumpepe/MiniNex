@@ -1,6 +1,6 @@
 import {startPolling} from './polling.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {readLiveEquity,appendLiveEquity,saveLiveEquity,losesWalletCoverage,mergeLiveEquity} from './livePortfolioHistory.js';
+import {readLiveEquity,saveLiveEquity,losesWalletCoverage,mergeLiveEquity} from './livePortfolioHistory.js';
 import {usePrivy} from '@privy-io/react-auth';
 import {API_BASE} from './data.js';
 import {onConfirmedWalletTransfer} from './walletBalanceRefresh.js';
@@ -23,6 +23,7 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
   const visibleRef=useRef(visible);
   visibleRef.current=visible;
   const syncRef=useRef(null);
+  const historyCursor=useRef({did:null,before:null,after:0,newest:0});
   const [state,setState]=useState({did:null,sources:null,status:'idle'});
   const [samples,setSamples]=useState({did:null,points:[]});
   const [lastValued,setLastValued]=useState({did:null,summary:null});
@@ -36,19 +37,32 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
       try{
         const token=await tokenRef.current();
         if(!active||signal.aborted||!token)return;
-        const response=await fetch(API_BASE+'/api/portfolio/history',{
-          headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-          cache:'no-store',signal
-        });
-        if(!response.ok)return;
-        const data=await response.json();
-        if(data?.mode!=='LIVE_WALLET_HISTORY'||data.currency!=='USD'||
-           !Array.isArray(data.points)||data.points.length>2500||!active||signal.aborted)return;
-        setSamples(prev=>{
-          if(!active||signal.aborted)return prev;
-          const local=prev.did===did?prev.points:readLiveEquity(did);
-          return {did,points:mergeLiveEquity(local,data.points)};
-        });
+        if(historyCursor.current.did!==did)historyCursor.current={did,before:null,after:0,newest:0};
+        const cursor=historyCursor.current;
+        do {
+          const query=new URLSearchParams({limit:'1000',after_ms:String(cursor.after)});
+          if(cursor.before!==null)query.set('before_ms',String(cursor.before));
+          const response=await fetch(API_BASE+'/api/portfolio/history?'+query,{
+            headers:{Authorization:'Bearer '+token,Accept:'application/json'},cache:'no-store',signal});
+          if(!response.ok)return;
+          const data=await response.json();
+          if(data?.mode!=='LIVE_WALLET_HISTORY'||data.currency!=='USD'||
+             !Array.isArray(data.points)||data.points.length>2500||
+             !data.points.every(p=>p&&Number.isSafeInteger(p.at)&&p.at>cursor.after&&
+               (cursor.before===null||p.at<cursor.before)&&p.at<=Date.now()&&
+               typeof p.value==='number'&&Number.isFinite(p.value)&&p.value>=0&&
+               typeof p.coverage==='string'&&p.coverage.length>0&&p.coverage.length<=512)||!active||signal.aborted)return;
+          if(data.next_before!=null&&(!Number.isSafeInteger(data.next_before)||
+             data.next_before<=cursor.after||(cursor.before!==null&&data.next_before>=cursor.before)))return;
+          setSamples(prev=>{
+            if(!active||signal.aborted)return prev;
+            const local=prev.did===did?prev.points:readLiveEquity(did);
+            return {did,points:mergeLiveEquity(local,data.points)};
+          });
+          for(const p of data.points)if(Number.isSafeInteger(p.at))cursor.newest=Math.max(cursor.newest,p.at);
+          cursor.before=data.next_before??null;
+          if(cursor.before===null){cursor.after=cursor.newest;break;}
+        }while(active&&!signal.aborted);
       }catch{/* Keep local observations when server history is temporarily unavailable. */}
     };
     const stop=startPolling(syncHistory,60000);
@@ -117,25 +131,16 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
         const token=await tokenRef.current();
         if(!active||signal.aborted)return;
         if(!token)throw new Error('Authentication required');
-        const values=await Promise.all(SOURCES.map(async ([key,path,validate])=>{
-          try{
-            const response=await fetch(API_BASE+path,{
-              method:'GET',cache:'no-store',signal,
-              headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-            });
-            if(!response.ok)throw new Error('Wallet source unavailable');
-            const data=await response.json();
-            if(!validate(data))return [key,null];
-            // Publish verified initial sources immediately; do not wait for
-            // the slowest network. Keep the last complete batch on refresh
-            // until all sources have settled, avoiding mixed-time totals.
-            if(active&&!signal.aborted)setState(previous=>{
-              if(previous.did!==did||previous.sources?.[key])return previous;
-              return {did,sources:{...previous.sources,[key]:data},status:'refreshing'};
-            });
-            return [key,data];
-          }catch{return [key,null];}
-        }));
+        const response=await fetch(API_BASE+'/api/portfolio/snapshot',{
+          method:'GET',cache:'no-store',signal,
+          headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
+        if(!response.ok)throw new Error('Wallet snapshot unavailable');
+        const data=await response.json();
+        if(data?.mode!=='LIVE_WALLET_SNAPSHOT')throw new Error('Invalid snapshot');
+        const values=SOURCES.map(([key,,validate])=>[key,
+          validate(data.sources?.[key])?data.sources[key]:null]);
+        if(active&&!signal.aborted&&data.history_saved===true&&data.point)
+          setSamples(prev=>active&&!signal.aborted?{did,points:mergeLiveEquity(prev.did===did?prev.points:readLiveEquity(did),[data.point])}:prev);
         if(!active)return;
         if(signal.aborted){
           if(!document.hidden)setState(previous=>previous.did===did
@@ -150,7 +155,7 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
             // verified balance into zero or erase the observed chart.
             return {...previous,status:previous.sources?'stale':'error'};
           }
-          return {did,sources:{...previous.sources,...verified},
+          return {did,sources:{...previous.sources,...verified},historyUnavailable:data.history_saved!==true,
             status:Object.keys(verified).length===SOURCES.length?'ready':'partial'};
         });
       }catch{
@@ -206,22 +211,11 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
       summary?.valuationAvailable?{...summary,cached:state.status==='stale'||state.status==='partial'}:
       fallback||summary;
   useEffect(()=>{
-    // The chart consumes the same settled USD total as the portfolio card.
-    // Do not fabricate observations when the card shows a cached amount.
-    if(!visible||!matched||state.status!=='ready'||displayedSummary?.cached||
-       !displayedSummary?.valuationAvailable||!Number.isFinite(displayedSummary.equity))return;
-    setSamples(prev=>{
-      const points=prev.did===did?prev.points:readLiveEquity(did);
-      const next=appendLiveEquity(points,{...displayedSummary,observedEquityUsd:displayedSummary.equity});
-      return next===points?prev:{did,points:next};
-    });
-  },[visible,matched,did,state.status,displayedSummary?.equity,displayedSummary?.valuationAvailable,displayedSummary?.cached,syncedAt]);
-  useEffect(()=>{
     if(matched&&samples.did===did&&samples.points.length)
       saveLiveEquity(did,samples.points);
   },[matched,did,samples]);
   return {
-    summary:displayedSummary,samples:matched&&samples.did===did?samples.points:[],
+    summary:displayedSummary?{...displayedSummary,historyUnavailable:state.historyUnavailable}:null,samples:matched&&samples.did===did?samples.points:[],
     realizedReturn:matched&&realized.did===did?realized.data:null,
     status:matched?state.status:'loading',
     authenticated:ready&&authenticated,

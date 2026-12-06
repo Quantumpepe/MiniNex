@@ -1,3 +1,4 @@
+import RecipientAddress from './RecipientAddress.jsx';
 import React,{useState} from 'react';
 import {Send} from 'lucide-react';
 import {useSignRawHash} from '@privy-io/react-auth/extended-chains';
@@ -79,11 +80,8 @@ export default function TrxSend({t,enabled,userId,address,getAccessToken}){
       {txHash?<SendCompletion asset="TRX" txid={txHash} userId={userId}
          getAccessToken={getAccessToken} t={t}/>:<>
         <form className="mininex-send-form" onSubmit={e=>{e.preventDefault();send();}}>
-          <label><span>{t.walletSendRecipient}</span>
-            <input value={destination} autoComplete="off" spellCheck={false}
-              placeholder="T..." disabled={busy}
-              onChange={e=>setDestination(e.target.value)}/>
-          </label>
+          <RecipientAddress t={t} userId={userId} coin="TRX" value={destination}
+          disabled={busy} placeholder="T..." onChange={setDestination}/>
           <label><span>{t.walletSendAmount} · TRX</span>
             <input value={amount} autoComplete="off" inputMode="decimal"
               placeholder="0.00" disabled={busy}
