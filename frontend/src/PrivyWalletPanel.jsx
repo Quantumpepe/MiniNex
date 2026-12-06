@@ -469,9 +469,8 @@ function ConnectedPrivyWallet({t,lang,marketSnapshot,syncedAt,paperAvailable=tru
        record?.status==='wallet_missing' ? t.privyBalancesMissing :
        t.privyBalancesUnavailable}
       {prepared&&<small style={{display:'block'}}>
-        {formatAssetQuantity(wrapped.balance,asset,lang)} {asset}
-        {' · '}{lang==='de'?'für Handel vorbereitet, nicht verkauft':
-          'prepared for trading, not sold'}
+        {formatAssetQuantity(wrapped.balance,asset,lang)} {token}
+        {' · '}{lang==='de'?'verpackte '+asset:'wrapped '+asset}
       </small>}
       <small style={{display:'block'}}>
         {lang==='de'?'Wert':'Value'}: {value}
@@ -493,6 +492,7 @@ function ConnectedPrivyWallet({t,lang,marketSnapshot,syncedAt,paperAvailable=tru
         t={t} enabled={verifiedAccount} userId={user?.id}/>}
     {
       <ManualSwapPreview key={'swap-'+asset} initialCoin={asset} lockedCoin
+        holdings={verifiedCoinHoldings} expectedAddress={address}
         t={t} lang={lang} getAccessToken={getAccessToken}
         enabled={verifiedAccount} userId={user?.id}/>}
   </div>;

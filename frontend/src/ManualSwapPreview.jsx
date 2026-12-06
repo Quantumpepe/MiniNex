@@ -5,6 +5,8 @@ import {COINS} from './coins.js';
 import EthLiveSwap from './EthLiveSwap.jsx';
 import EvmLiveSwap from './EvmLiveSwap.jsx';
 import CrossChainOwnerSwap from './CrossChainOwnerSwap.jsx';
+import WrappedNativeConversion from './WrappedNativeConversion.jsx';
+import {conversionPair,wrappedFor} from './wrappedNativeConversion.js';
 import {MANUAL_SWAP_ASSETS,manualSwapQuoteRequest,validManualSwapQuote,
   manualSwapQuoteExpiryMs,liveEvmStableSupported} from './manualSwapRules.js';
 
@@ -12,11 +14,14 @@ import {MANUAL_SWAP_ASSETS,manualSwapQuoteRequest,validManualSwapQuote,
 // already implemented ETH/USDC/USDT route mounts its separately user-signed
 // Privy wallet executor after the user selects an exact amount. This parent
 // neither signs nor broadcasts transactions and never grants AUTO trading.
-export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,userId,initialCoin='ETH',lockedCoin=false}) {
+export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,userId,initialCoin='ETH',lockedCoin=false,holdings,expectedAddress}) {
   const [open,setOpen]=useState(false);
+  const [conversionLocked,setConversionLocked]=useState(false);
+  const wrapped=wrappedFor(initialCoin);
   const [from,setFrom]=useState(initialCoin);
   const [to,setTo]=useState('USDC');
   const [amount,setAmount]=useState('');
+  const unwrap=conversionPair(from,to);
   const [busy,setBusy]=useState(false);
   const [quote,setQuote]=useState(null);
   const [expired,setExpired]=useState(false);
@@ -39,7 +44,7 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
     ?(stableCoins.includes(from)?from:to):null;
   const liveOwnerEvmPair=!!ownerEvmAsset&&
     liveEvmStableSupported(ownerEvmAsset,ownerEvmStable);
-  const supportedPair=!!ownerEvmAsset||(
+  const supportedPair=!!unwrap||!!ownerEvmAsset||(
     MANUAL_SWAP_ASSETS.includes(from)&&
     MANUAL_SWAP_ASSETS.includes(to)&&
     from!==to&&!!manualSwapQuoteRequest(from,to,'1'));
@@ -65,6 +70,7 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
     requestId.current+=1;
     abortInFlight();
     setOpen(false);
+    setConversionLocked(false);
     setQuote(null);
     setExpired(false);
     setError('');
@@ -83,7 +89,7 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
     setError('');
     setBusy(false);
   };
-  const changeFrom=value=>{reset();setFrom(value);};
+  const changeFrom=value=>{reset();setFrom(value);if(value===wrapped)setTo(initialCoin);};
   const changeTo=value=>{reset();setTo(value);};
   const changeAmount=value=>{reset();setAmount(value);};
 
@@ -162,6 +168,9 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
   const visibleItems=lockedCoin
     ? items.filter(item=>[initialCoin,'USDC','USDT'].includes(item.value))
     : items;
+  const sourceItems=wrapped?[...visibleItems,{value:wrapped,label:wrapped}]:visibleItems;
+  const wrappedHolding=wrapped&&holdings?.[wrapped];
+  const wrappedBalance=wrappedHolding?.status==='verified'?wrappedHolding.balance:null;
   const estimated=quote?.data?.expected_output_amount||
     quote?.data?.estimated_output_amount;
   const minimum=quote?.data?.minimum_output_amount;
@@ -176,7 +185,7 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
 
   return <section className="mininex-wallet-swap">
     <button type="button" className="privy-wallet-action mininex-swap-open"
-      aria-expanded={open} aria-controls="mininex-manual-swap"
+      disabled={conversionLocked} aria-expanded={open} aria-controls="mininex-manual-swap"
       onClick={()=>{reset();setOpen(value=>!value);}}>
       <ArrowLeftRight size={18} aria-hidden="true"/>
       <span>{t.walletSwapTitle}</span>
@@ -184,34 +193,42 @@ export default function ManualSwapPreview({t,lang='de',getAccessToken,enabled,us
     {open&&<div id="mininex-manual-swap" className="mininex-swap-content">
       <form onSubmit={checkQuote} className="mininex-swap-form">
         <label><span>{t.walletSwapFrom}</span>
-          <select value={from} onChange={event=>changeFrom(event.target.value)}>
-            {visibleItems.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
+          <select disabled={conversionLocked} value={from} onChange={event=>changeFrom(event.target.value)}>
+            {sourceItems.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
         </label>
         <button type="button" className="privy-wallet-action privy-wallet-action--secondary mininex-swap-flip"
           onClick={()=>{reset();setFrom(to);setTo(from);}}
-          aria-label={t.walletSwapReverse}>
+          disabled={conversionLocked||!!unwrap} aria-label={t.walletSwapReverse}>
           <ArrowLeftRight size={16} aria-hidden="true"/>
         </button>
         <label><span>{t.walletSwapTo}</span>
-          <select value={to} onChange={event=>changeTo(event.target.value)}>
+          <select disabled={conversionLocked||from===wrapped} value={to} onChange={event=>changeTo(event.target.value)}>
             {visibleItems.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
         </label>
         <label className="mininex-swap-amount"><span>{t.walletSwapAmount} · {from}</span>
           <input type="text" inputMode="decimal" autoComplete="off"
-            value={amount} onChange={event=>changeAmount(event.target.value)}
+            disabled={conversionLocked} value={amount} onChange={event=>changeAmount(event.target.value)}
             placeholder="0.00" maxLength={48}/>
         </label>
         {!supportedPair&&<p className="privy-wallet-description"
           role="status">{t.walletSwapUnsupported}</p>}
-        {supportedPair&&amount&&!request&&<p className="privy-wallet-description"
+        {supportedPair&&!unwrap&&amount&&!request&&<p className="privy-wallet-description"
           role="alert">{t.walletSwapInvalidAmount}</p>}
-        {!ethManualPair&&!liveOwnerEvmPair&&<button className="privy-wallet-action" type="submit"
+        {!unwrap&&!ethManualPair&&!liveOwnerEvmPair&&<button className="privy-wallet-action" type="submit"
           disabled={!enabled||!request||busy}>
           {busy?t.walletSwapChecking:t.walletSwapCheck}
         </button>}
       </form>
+      {wrapped&&<p className="privy-wallet-description">
+        {lang==='de'?'Verpackter Bestand':'Wrapped balance'}: {wrappedBalance??'—'} {wrapped}
+        {from===wrapped&&wrappedBalance&&Number(wrappedBalance)>0&&<button type="button" className="privy-wallet-action privy-wallet-action--secondary" disabled={conversionLocked}
+          onClick={()=>changeAmount(wrappedBalance)}>Max</button>}
+      </p>}
+      {unwrap&&<WrappedNativeConversion key={[userId,unwrap.symbol,expectedAddress].join(':')}
+        symbol={unwrap.symbol} amount={amount} userId={userId} expectedAddress={expectedAddress}
+        enabled={enabled} getAccessToken={getAccessToken} lang={lang} onLock={setConversionLocked}/>}
       {error&&<p className="privy-wallet-description" role="alert">{error}</p>}
       {expired&&<p className="privy-wallet-description" role="status">{t.walletSwapExpired}</p>}
       {quoteCurrent&&<div className="mininex-swap-quote" role="status">
