@@ -23,6 +23,13 @@ _BOOTSTRAP_LOCK = Lock()
 ASSETS = ("BTC", "ETH")
 
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS mininex_market_chart_observations (
+        asset TEXT NOT NULL,
+        minute_ms BIGINT NOT NULL,
+        at_ms BIGINT NOT NULL,
+        price_usdt NUMERIC(36,12) NOT NULL CHECK(price_usdt > 0),
+        PRIMARY KEY(asset,minute_ms)
+    )""",
     """CREATE TABLE IF NOT EXISTS mininex_accounts (
         privy_did TEXT PRIMARY KEY,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

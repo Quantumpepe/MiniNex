@@ -65,9 +65,9 @@ test('portfolio does not reset verified values or curve on tab switches',()=>{
   assert.match(hook,/status:previous.sources\?'stale':'error'/);
   // Only settled batches may contribute new chart points; intermediate
   // progressive balance responses must not create artificial losses.
-  assert.match(hook,/!visible\|\|!matched\|\|state\.status!=='ready'/);
-  assert.match(hook,/displayedSummary\?\.cached/);
-  assert.match(hook,/observedEquityUsd:displayedSummary\.equity/);
+  assert.match(hook,/data\.history_saved===true/);
+  assert.match(hook,/api\/portfolio\/snapshot/);
+  assert.doesNotMatch(hook,/appendLiveEquity\(points/);
   assert.doesNotMatch(hook,/losesWalletCoverage\(points\.at/);
   assert.match(hook,/savedPoint=matched&&samples\.did===did/);
   assert.match(hook,/\},\[ready,authenticated,did,refreshNonce\]\);/);

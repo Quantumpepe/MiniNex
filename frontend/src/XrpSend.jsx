@@ -1,3 +1,4 @@
+import RecipientAddress from './RecipientAddress.jsx';
 import React,{useState} from 'react';
 import {useSignRawHash} from '@privy-io/react-auth/extended-chains';
 import {Send} from 'lucide-react';
@@ -79,11 +80,8 @@ export default function XrpSend({t,enabled,userId,address,getAccessToken}){
       {receipt?<SendCompletion asset="XRP" txid={receipt.txid} userId={userId} getAccessToken={getAccessToken} t={t}/>:<>
       <p className="privy-wallet-description">XRP Ledger · manual transfer · wallet approval required</p>
       <form className="mininex-send-form" onSubmit={e=>{e.preventDefault();send();}}>
-        <label><span>{t.walletSendRecipient}</span>
-          <input value={destination} autoComplete="off" spellCheck={false}
-            placeholder="r..." disabled={busy}
-            onChange={e=>setDestination(e.target.value)}/>
-        </label>
+        <RecipientAddress t={t} userId={userId} coin="XRP" value={destination}
+          disabled={busy} placeholder="r..." onChange={setDestination}/>
         <label><span>{t.walletSendAmount} · XRP</span>
           <input value={amount} autoComplete="off" inputMode="decimal"
             placeholder="0.00" disabled={busy}

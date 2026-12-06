@@ -93,6 +93,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
               <path d={chart.line} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
               <circle cx="192" cy={chart.lastY} r="3.5" fill={color}/>
             </svg>
+              {!paperMode&&chart.hasGaps&&<span className="privy-wallet-description">{lang==='de'?'Für einzelne Zeiträume fehlen Messwerte.':'Measurements are missing for some periods.'}</span>}
           : summary?.valuationAvailable?<small className="compact-wallet-chart-empty">{collecting}</small>:null}
       </div>
     </div>

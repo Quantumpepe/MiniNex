@@ -17,7 +17,6 @@ from .native_coin_balances import get_native_balances
 
 LOG = logging.getLogger("mininex.portfolio_history")
 INTERVAL = 300
-RETENTION = 30 * 86400
 ASSETS = ("BTC", "ETH", "BNB", "SOL", "XRP", "TRX", "POL", "AVAX",
           "LINK", "QNT", "UNI", "ARB", "USDC", "USDT")
 WRAPPED = {"ETH": "WETH", "BNB": "WBNB", "POL": "WPOL", "AVAX": "WAVAX"}
@@ -39,7 +38,7 @@ def portfolio_observation(core, evm, native, markets):
     """Use the same underlying assets and stable USD reference as Home.
 
     Never substitute zero for an unavailable balance or unverified price.
-    A partial observation carries explicit coverage, never claims full equity.
+    Incomplete valuations are never persisted as total wallet equity.
     """
     if not all(isinstance(r, dict) and r.get("wallet_ownership_verified") is True
                for r in (core, evm, native)):
@@ -50,7 +49,6 @@ def portfolio_observation(core, evm, native, markets):
         return None
     total = Decimal(0)
     coverage = []
-    priced = False
     for asset in ASSETS:
         rows = (core.get("balances", {}) if asset in ("BTC", "ETH", "USDC", "USDT")
                 else native.get("assets", {}) if asset in ("SOL", "XRP", "TRX")
@@ -79,11 +77,10 @@ def portfolio_observation(core, evm, native, markets):
                 if price is None or not price.is_finite() or not 0 < price < Decimal("1e24"):
                     raise ValueError("unverified price")
                 total += qty * price
-                priced = True
             except (InvalidOperation, ValueError, TypeError):
                 status = "unpriced"
         coverage.append(asset + ":" + status)
-    if not priced and any(not p.endswith((":full", ":absent")) for p in coverage):
+    if any(not p.endswith((":full", ":absent")) for p in coverage):
         return None
     if total >= Decimal("1e24"):
         return None
@@ -130,6 +127,8 @@ def _save(did, at, observation):
         with conn.cursor() as cur:
             # Serialize for the same user; stale or degraded observations
             # must not turn an RPC outage into an apparent portfolio loss.
+            cur.execute("INSERT INTO mininex_accounts(privy_did) VALUES (%s) ON CONFLICT DO NOTHING", (did,))
+            cur.execute("INSERT INTO mininex_portfolio_schedule(privy_did) VALUES (%s) ON CONFLICT DO NOTHING", (did,))
             cur.execute("SELECT privy_did FROM mininex_portfolio_schedule WHERE privy_did=%s FOR UPDATE", (did,))
             if not cur.fetchone():
                 return
@@ -143,13 +142,17 @@ def _save(did, at, observation):
                            (privy_did,at_ms,value_usd,coverage)
                            VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                         (did, at, value, coverage))
-            cur.execute("""DELETE FROM mininex_portfolio_observations
-                           WHERE privy_did=%s AND at_ms<%s""",
-                        (did, at - RETENTION*1000))
+            # Observed LIVE history is durable. UI windows never delete it.
+            return {"at": at, "value": float(value), "coverage": coverage}
 
 
-def read_portfolio_history(did):
+def read_portfolio_history(did, *, before_ms=None, after_ms=0, limit=1000):
     did = _safe_did(did)
+    if (type(limit) is not int or not 1 <= limit <= 2500
+            or type(after_ms) is not int or after_ms < 0
+            or (before_ms is not None and (type(before_ms) is not int or before_ms <= 0))):
+        raise HTTPException(422, "Invalid history cursor")
+    before_ms = before_ms if before_ms is not None else int(time.time()*1000)+1
     try:
         url = _db_url()
         _ensure_schema(url)
@@ -157,11 +160,14 @@ def read_portfolio_history(did):
             with conn.cursor() as cur:
                 cur.execute("""SELECT at_ms,value_usd,coverage
                     FROM mininex_portfolio_observations
-                    WHERE privy_did=%s AND at_ms >= %s
-                    ORDER BY at_ms DESC LIMIT 2500""",
-                    (did, int(time.time()*1000)-7*86400000))
+                    WHERE privy_did=%s AND at_ms > %s AND at_ms < %s
+                    ORDER BY at_ms DESC LIMIT %s""",
+                    (did, after_ms, before_ms, limit+1))
                 rows = cur.fetchall()
+        more = len(rows) > limit
+        rows = rows[:limit]
         return {"mode": "LIVE_WALLET_HISTORY", "currency": "USD",
+                "next_before": rows[-1]["at_ms"] if more else None,
                 "points": [{"at": r["at_ms"], "value": float(r["value_usd"]),
                             "coverage": r["coverage"]} for r in reversed(rows)]}
     except (psycopg.Error, ValueError):
@@ -208,3 +214,22 @@ class PortfolioHistoryWorker:
             except Exception:
                 LOG.warning("Portfolio history scheduler unavailable")
             await asyncio.sleep(10)
+
+
+async def capture_portfolio_snapshot(did, market, extra):
+    did = _safe_did(did)
+    results = await asyncio.gather(get_wallet_balances(did),
+        get_multicoin_evm_balances(did), get_native_balances(did), return_exceptions=True)
+    sources = {key: value if isinstance(value, dict) else None
+               for key, value in zip(("core", "evm", "native"), results)}
+    markets = {**market.snapshot()["markets"], **extra.snapshot()}
+    observation = portfolio_observation(sources["core"], sources["evm"], sources["native"], markets)
+    point, durable = None, False
+    if observation is not None:
+        try:
+            point = await asyncio.to_thread(_save, did, int(time.time()*1000), observation)
+            durable = point is not None
+        except Exception:
+            LOG.warning("LIVE snapshot persistence unavailable")
+    return {"mode": "LIVE_WALLET_SNAPSHOT", "sources": sources,
+            "point": point, "history_saved": durable}

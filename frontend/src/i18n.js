@@ -1,5 +1,17 @@
 export const DICTIONARY = {
   en: {
+    addressBookTitle: "Saved recipients",
+    addressBookChoose: "Choose a recipient",
+    addressBookEmpty: "No saved addresses yet",
+    addressBookAsk: "Save this address?",
+    addressBookName: "Recipient name",
+    addressBookSave: "Save address",
+    addressBookSkip: "Not now",
+    addressBookLocal: "Saved for your account on this device.",
+    addressBookSaved: "Address saved.",
+    addressBookSaveFailed: "Address could not be saved.",
+    addressBookLoadFailed: "Saved addresses could not be loaded.",
+
     personalDemoTitle: 'Your BTC / ETH simulation',
     personalDemoNote: 'Your own virtual balances and paper trades are saved separately for BTC and ETH. The server checks market signals automatically while a session is active, even if the app is closed. First save a demo budget above 0%; 100% means 5,000 virtual USD. Real historical BTC and ETH candles are loaded automatically for 5m, 15m, 1h and 24h analysis, with no artificial startup timer. Real wallet funds are never used.',
     personalDemoLastCheck: 'Last automatic check',
@@ -661,6 +673,18 @@ export const DICTIONARY = {
     viewHistory: 'Open activity', selected: 'Selected',
   },
   de: {
+    addressBookTitle: "Gespeicherte Empfänger",
+    addressBookChoose: "Empfänger auswählen",
+    addressBookEmpty: "Noch keine Adressen gespeichert",
+    addressBookAsk: "Diese Adresse speichern?",
+    addressBookName: "Name des Empfängers",
+    addressBookSave: "Adresse speichern",
+    addressBookSkip: "Jetzt nicht",
+    addressBookLocal: "Für dein Konto auf diesem Gerät gespeichert.",
+    addressBookSaved: "Adresse gespeichert.",
+    addressBookSaveFailed: "Adresse konnte nicht gespeichert werden.",
+    addressBookLoadFailed: "Gespeicherte Adressen konnten nicht geladen werden.",
+
     personalDemoTitle: 'Deine BTC-/ETH-Simulation',
     personalDemoNote: 'Virtuelle Bestände und Trades werden getrennt pro Konto und Coin gespeichert. Solange die Sitzung aktiv ist, prüft der Server den Markt automatisch – auch bei geschlossener App. Zuerst ein Demo-Budget über 0 % speichern; 100 % entspricht 5’000 virtuellen USD. Echte historische BTC- und ETH-Kerzen werden für 5m, 15m, 1h und 24h automatisch geladen, ohne künstliche Startwartezeit. Echtes Wallet-Kapital wird nie verwendet.',
     personalDemoLastCheck: 'Letzte automatische Prüfung',

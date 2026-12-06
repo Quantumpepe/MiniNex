@@ -45,7 +45,8 @@ from .native_live_eth_buy_source import get_original_eth_buy_source
 from .native_thor_transaction_status import get_private_original_protocol_status
 from .user_paper import read_user_paper, start_user_paper, set_user_paper_status, step_user_paper, add_paper_mark_to_market
 from .personal_paper_worker import PersonalPaperWorker
-from .portfolio_history import PortfolioHistoryWorker, read_portfolio_history
+from .market_chart_archive import MarketChartArchiveWorker, archived_history
+from .portfolio_history import PortfolioHistoryWorker, read_portfolio_history, capture_portfolio_snapshot
 from .eth_auto_live_sessions import EthAutoLiveWorker, start_eth_auto, pause_eth_auto, get_eth_auto_session
 from .shared_evm_passive_settlement import PassiveEvmSettlementWorker
 from .native_passive_settlement import PassiveNativeSettlementWorker
@@ -171,6 +172,7 @@ extra_markets = ExtraMarketData()
 paper = PaperAutoEngine(market)
 personal_paper = PersonalPaperWorker(market,extra_markets)
 portfolio_history = PortfolioHistoryWorker(market,extra_markets)
+market_chart_archive = MarketChartArchiveWorker(market,extra_markets)
 eth_auto_live = EthAutoLiveWorker(market)
 evm_passive_settlement = PassiveEvmSettlementWorker()
 native_passive_settlement = PassiveNativeSettlementWorker()
@@ -194,9 +196,11 @@ async def lifespan(app: FastAPI):
     await evm_passive_settlement.start()
     await native_passive_settlement.start()
     await portfolio_history.start()
+    await market_chart_archive.start()
     try:
         yield
     finally:
+        await market_chart_archive.stop()
         await portfolio_history.stop()
         await native_passive_settlement.stop()
         await evm_passive_settlement.stop()
@@ -405,7 +409,7 @@ def price_history(asset: str, limit: int = 120):
         points = extra_markets.history(asset, limit=limit)
     else:
         raise HTTPException(404, "Unsupported market asset")
-    return {"asset": asset, "currency": "USDT", "points": points}
+    return {"asset": asset, "currency": "USDT", "points": archived_history(asset, points, limit=limit)}
 
 
 @app.get("/api/paper/status")
@@ -2515,9 +2519,10 @@ def trade_preferences_update(
 
 
 @app.get("/api/portfolio/history")
-def owner_portfolio_history(authorization: str | None = Header(default=None)):
+def owner_portfolio_history(authorization: str | None = Header(default=None),
+                            before_ms: int | None = None, after_ms: int = 0, limit: int = 1000):
     did = verify_privy_bearer(authorization)["user_id"]
-    return JSONResponse(read_portfolio_history(did), headers={"Cache-Control": "private, no-store"})
+    return JSONResponse(read_portfolio_history(did, before_ms=before_ms, after_ms=after_ms, limit=limit), headers={"Cache-Control": "private, no-store"})
 
 
 @app.get("/api/portfolio/realized-return")
@@ -2860,3 +2865,10 @@ async def read_verified_trx_manual_receipt(
         await confirmed_owner_trx(did,txid),
         headers={"Cache-Control":"private, no-store"},
     )
+
+
+@app.get("/api/portfolio/snapshot")
+async def owner_portfolio_snapshot(authorization: str | None = Header(default=None)):
+    did = verify_privy_bearer(authorization)["user_id"]
+    return JSONResponse(await capture_portfolio_snapshot(did, market, extra_markets),
+                        headers={"Cache-Control": "private, no-store"})

@@ -22,7 +22,7 @@ test('live history persists exact valuation observations separately per owner',(
   assert.deepEqual(readLiveEquity(owner,storage,now+60000),points);
   assert.deepEqual(readLiveEquity('did:privy:two',storage,now+60000),[]);
   assert.ok(readLiveEquity(owner,storage,now+25*3600000).length>0);
-  assert.deepEqual(readLiveEquity(owner,storage,now+8*24*3600000),[]);
+  assert.ok(readLiveEquity(owner,storage,now+8*24*3600000).length>0);
   const chart=paperSparkline(points);
   assert.ok(chart.line.includes('L'));
   assert.equal(chart.positive,false);
@@ -75,5 +75,7 @@ test('LIVE observations continue across days and reopening without a new baselin
   const chart=livePortfolioSparkline(points);
   assert.equal(chart.count,3);
   assert.equal(chart.positive,false);
-  assert.match(chart.line,/^M8\.0 .*L192\.0 /);
+  assert.match(chart.line,/^M8\.0 .*M192\.0 /);
+  assert.equal(chart.hasGaps,true);
+  assert.equal(chart.area,'');
 });

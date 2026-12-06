@@ -1,3 +1,4 @@
+import RecipientAddress from './RecipientAddress.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {useWallets} from '@privy-io/react-auth';
 import {Send} from 'lucide-react';
@@ -278,11 +279,9 @@ export default function WalletSend({t,enabled,userId,initialCoin='ETH',lockedCoi
               <option key={row.symbol} value={row.symbol}>{row.label}</option>)}
           </select>}
         </label>
-        <label><span>{t.walletSendRecipient}</span>
-          <input value={destination} disabled={busy||sending.current||!spec}
-            placeholder={sendAddressPlaceholder(coin)} autoComplete="off" spellCheck={false}
-            onChange={e=>change(setDestination,e.target.value.trim())}/>
-        </label>
+        <RecipientAddress t={t} userId={userId} coin={coin} value={destination}
+          disabled={busy||sending.current||!spec} placeholder={sendAddressPlaceholder(coin)}
+          onChange={value=>change(setDestination,value)}/>
         <label><span>{t.walletSendAmount} · {coin}</span>
           <input value={amount} disabled={busy||sending.current||!spec}
             inputMode="decimal" placeholder="0.00" maxLength={48}

@@ -1,3 +1,4 @@
+import RecipientAddress from './RecipientAddress.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {Send} from 'lucide-react';
 import {Buffer} from 'buffer';
@@ -175,11 +176,9 @@ export default function BtcWalletSend({t,lang='de',userId,wallet,enabled}) {
           'BTC signing for this Privy wallet is not verified yet. Sending unavailable.'}
       </p>}
       <form className="mininex-send-form" onSubmit={check}>
-        <label><span>{t.walletSendRecipient}</span>
-          <input value={destination} autoComplete="off" spellCheck={false}
-            placeholder="bc1..." disabled={!supported||stage==='sending'}
-            onChange={event=>{clearReview();setDestination(event.target.value.trim());}}/>
-        </label>
+        <RecipientAddress t={t} userId={userId} coin="BTC" value={destination}
+          disabled={!supported||stage==='sending'} placeholder="bc1..." validate={btcRecipientScript}
+          onChange={value=>{clearReview();setDestination(value);}}/>
         <label><span>{t.walletSendAmount} · BTC</span>
           <input value={amount} autoComplete="off" inputMode="decimal"
             placeholder="0.00000000" disabled={!supported||stage==='sending'}
