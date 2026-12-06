@@ -1,5 +1,5 @@
 import {startPolling} from './polling.js';
-import {readMarketHistory,mergeMarketHistory,saveMarketHistory} from './marketHistoryCache.js';
+import {readMarketHistory,mergeMarketHistory,saveMarketHistory,CHART_WINDOWS,readChartPeriod,saveChartPeriod,hasDayHistory} from './marketHistoryCache.js';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {App as CapacitorApp} from '@capacitor/app';
 import {Capacitor} from '@capacitor/core';
@@ -45,7 +45,7 @@ const NAV = [
   {key:'wallet', icon:Wallet},
   {key:'settings', icon:Settings2},
 ];
-const WINDOW = {m15:900, h1:3600};
+const WINDOW = CHART_WINDOWS;
 const FRESH_MS = 20000;
 
 async function getJson(path, signal) {
@@ -115,6 +115,7 @@ function PriceChart({history,asset,period,market,trades,t,lang}) {
   const selected = model && hover!=null && recent[hover] ? {point:recent[hover],coords:model.coords[hover]}:null;
   const last = model?.coords.at(-1);
   return <div className="chart-frame">
+    {period==='d1'&&!hasDayHistory(recent)&&<small className="tiny-muted">{t.historyLimit}</small>}
     <div className="chart-headerline">
       
       <span className="tiny-muted">{recent.length>0 ? `${formatTimestamp(recent[0].timestamp,lang)} – ${formatTimestamp(recent.at(-1).timestamp,lang)}` : '—'}</span>
@@ -412,7 +413,8 @@ export default function App() {
       window.removeEventListener('popstate',onPop);
     };
   },[]);
-  const [period,setPeriod]=useState('m15');
+  const [period,setPeriod]=useState(()=>readChartPeriod());
+  useEffect(()=>{saveChartPeriod(period);},[period]);
   const [costsOpen,setCostsOpen]=useState(false);
   const [helpOpen,setHelpOpen]=useState(false);
   helpRef.current=helpOpen;
@@ -489,7 +491,7 @@ export default function App() {
             syncedAt={syncedAt} kind="home"
             onSelect={symbol=>{
               if(coinBySymbol(symbol)){
-                setShowAllPaperHistory(false);setAsset(symbol);setPeriod('m15');
+                setShowAllPaperHistory(false);setAsset(symbol);
               }
             }}/>
 
@@ -498,7 +500,7 @@ export default function App() {
               <section className="panel market-panel">
                 <div className="panel-top"><div><span className="section-eyebrow">{t.market}</span><h2>{name} <span className="symbol-label">{asset}/USDT</span></h2></div><Pill tone={valid?'teal':'orange'} icon={valid?Check:CircleAlert}>{valid?t.dataVerified:t.dataUnverified}</Pill></div>
                 <div className="price-top"><div><div className="main-price">{formatAssetMoney(price,asset,language)}</div><span className={`market-change ${Number(change)>=0?'text-positive':'text-negative'}`}>{change!=null?`${Number(change)>0?'+':''}${formatNumber(change,language)}%`: '—'} <span>24h</span></span></div>
-                  <div className="time-switch" role="group" aria-label="Chart period"><button type="button" className={period==='m15'?'active':''} onClick={()=>setPeriod('m15')}>{t.quarterHour}</button><button type="button" className={period==='h1'?'active':''} onClick={()=>setPeriod('h1')}>{t.hourly}</button><button type="button" disabled title={t.historyLimit}>{t.day}</button></div>
+                  <div className="time-switch" role="group" aria-label="Chart period"><button type="button" className={period==='m15'?'active':''} onClick={()=>setPeriod('m15')}>{t.quarterHour}</button><button type="button" className={period==='h1'?'active':''} onClick={()=>setPeriod('h1')}>{t.hourly}</button><button type="button" className={period==='d1'?'active':''} aria-pressed={period==='d1'} onClick={()=>setPeriod('d1')}>{t.day}</button></div>
                 </div>
                 <PriceChart history={history} asset={asset} period={period} market={mk} trades={[]} t={t} lang={language}/>
               {!paperVisible&&!coinBySymbol(asset)?.paperSettingsReady&&<p className="compact-market-readonly">{language==='de'?'Kursreferenz · LIVE-Freigabe separat':'Price reference · Separate LIVE authorization'}</p>}

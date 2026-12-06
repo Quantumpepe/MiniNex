@@ -1,6 +1,7 @@
 import React, {useMemo} from 'react';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {ArrowDownLeft, ArrowUpRight, BarChart3, Bitcoin, Settings2, Wallet} from 'lucide-react';
+import {CHART_WINDOWS,hasDayHistory} from './marketHistoryCache.js';
 import {compactChartData} from './compact.js';
 import {walletValueDisplay} from './walletValueDisplay.js';
 import {paperSparkline} from './paperPortfolio.js';
@@ -18,7 +19,7 @@ function AssetIcon({asset}) {
 
 function MarketChart({history,period,valid,t,asset}) {
   const chart=useMemo(()=>{
-    const data=compactChartData(history,period==='h1'?3600:900);
+    const data=compactChartData(history,CHART_WINDOWS[period]||900);
     if(data.length<2)return null;
     const prices=data.map(p=>Number(p.price_usdt));
     const loRaw=Math.min(...prices),hiRaw=Math.max(...prices);
@@ -136,7 +137,7 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
       markets={marketSnapshot} syncedAt={syncedAt} kind="home"
       onSelect={symbol=>{
         if(coinBySymbol(symbol)){
-          setAsset(symbol);setPeriod('m15');
+          setAsset(symbol);
         }
       }}/>
     <section className="compact-main-chart" aria-label={t.market}>
@@ -145,9 +146,11 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
         <div className="compact-period" aria-label={t.compactChartPeriod}>
           <button type="button" className={period==='m15'?'on':''} aria-pressed={period==='m15'} onClick={()=>setPeriod('m15')}>15m</button>
           <button type="button" className={period==='h1'?'on':''} aria-pressed={period==='h1'} onClick={()=>setPeriod('h1')}>1h</button>
+          <button type="button" className={period==='d1'?'on':''} aria-pressed={period==='d1'} onClick={()=>setPeriod('d1')}>24h</button>
         </div>
       </div>
       <div className="compact-chart-price"><strong>{formatAssetMoney(selected?.price_usdt,asset,lang)}</strong><span className={change!=null?(Number(change)>=0?'text-positive':'text-negative'):''}>{formatChange(change)} <small>24h</small></span></div>
+      {period==='d1'&&!hasDayHistory(history)&&<small className="tiny-muted">{t.historyLimit}</small>}
       <MarketChart history={history} period={period} valid={valid} t={t} asset={asset}/>
       <div className="compact-chart-footer">
         <span>{t.reference}</span><b>{formatAssetMoney(valid?selected?.reference_price_usd:null,asset,lang)}</b>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readMarketHistory,saveMarketHistory,mergeMarketHistory} from '../src/marketHistoryCache.js';
+import {readMarketHistory,saveMarketHistory,mergeMarketHistory,CHART_WINDOWS,readChartPeriod,saveChartPeriod,hasDayHistory} from '../src/marketHistoryCache.js';
 import {readLiveEquity,saveLiveEquity,mergeLiveEquity,livePortfolioSparkline} from '../src/livePortfolioHistory.js';
 import {readObservedPaperEquity,saveObservedPaperEquity,appendObservedPaperEquity,paperSparkline} from '../src/paperPortfolio.js';
 const now=Date.UTC(2026,11,6,16),sec=now/1000;
@@ -18,7 +18,7 @@ test('market reload retains earlier history when restarted backend returns a sho
 });
 
 test('chart cache rejects malformed future and expired prices and keeps latest second',()=>{
-  assert.deepEqual(mergeMarketHistory([], [price(sec-7201),price(sec+1),price(sec,0),price(sec,true),price(sec-.9,10),price(sec-.2,11)],now),[price(sec-.2,11)]);
+  assert.deepEqual(mergeMarketHistory([], [price(sec-86401),price(sec+1),price(sec,0),price(sec,true),price(sec-.9,10),price(sec-.2,11)],now),[price(sec-.2,11)]);
   assert.deepEqual(readMarketHistory('BTC',{getItem:()=>'{broken'},now),[]);
   assert.equal(saveMarketHistory('UNKNOWN',[price(sec)],store(),now),false);
 });
@@ -43,4 +43,17 @@ test('PAPER chart retains observations across an update longer than fifteen minu
   assert.equal(paperSparkline(appended,{allowSingle:true}).count,3);
   assert.deepEqual(appended.slice(0,2),original);
   assert.deepEqual(readObservedPaperEquity('did:privy:other','ALL',storage,now),[]);
+});
+
+test('24h history survives dense recent ticks and period selection survives reload',()=>{
+  const storage=store(),points=[];
+  for(let ago=86400;ago>=0;ago--)points.push(price(sec-ago,50+ago/86400));
+  const merged=mergeMarketHistory([],points,now);
+  assert.ok(merged.length<=7201);
+  assert.ok(hasDayHistory(merged));
+  assert.equal(CHART_WINDOWS.d1,86400);
+  assert.ok(saveChartPeriod('d1',storage));
+  assert.equal(readChartPeriod(storage),'d1');
+  assert.equal(saveChartPeriod('unknown',storage),false);
+  assert.equal(hasDayHistory([price(sec-900),price(sec)]),false);
 });
