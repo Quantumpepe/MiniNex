@@ -55,6 +55,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     :(lang==='de'?'Beobachteter Wallet-Verlauf':'Observed wallet value history');
   const collecting=lang==='de'?'Verlauf wird erfasst':'Collecting history';
   const partial=!paperMode&&(summary?.incomplete===true||!!summary?.missingCoverage);
+  const zeroSubtotal=!paperMode&&!summary?.valuationAvailable&&summary?.displayZeroSubtotal===true;
   return <section className="compact-wallet-portfolio" aria-label={label}>
     <div className="compact-wallet-top">
       <span>{label}</span>
@@ -62,7 +63,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     </div>
     <div className="compact-wallet-body">
       <div className="compact-wallet-values">
-        <strong>{summary?.valuationAvailable?formatMoney(summary.equity,lang):'—'}</strong>
+        <strong>{summary?.valuationAvailable?formatMoney(summary.equity,lang):zeroSubtotal?formatMoney(0,lang):'—'}</strong>
         {paperMode&&summary?.valuationAvailable
           ? <span className={positive?'text-positive':'text-negative'}>
               {formatSigned(summary.pnl,lang)} ({summary.pnlPct>=0?'+':''}{formatNumber(summary.pnlPct,lang,2)}%)
@@ -96,7 +97,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     <div className="compact-wallet-foot">
       <span>{paperMode?'PAPER':'LIVE'}</span>
       {!paperMode&&summary?.cached&&<small>{lang==='de'?'Letzter Stand':'Last known value'}</small>}
-      {partial&&<small>{lang==='de'?'Teilwert':'Partial value'}</small>}
+      {partial&&<small>{zeroSubtotal?(lang==='de'?'Bestätigter Teilwert':'Verified subtotal'):(lang==='de'?'Teilwert':'Partial value')}</small>}
     </div>
   </section>;
 }
