@@ -125,8 +125,8 @@ def test_unavailable_xrp_does_not_hide_other_verified_chains(sources):
     assert result["TRX"]["balance"]=="3.1"
 
 @pytest.mark.parametrize("bad",[
-    {},
-    {"address":TRX},
+    {"Error":"invalid address"},
+    {"error":"rate limited"},
     {"address":"not-wallet","balance":0,"create_time":1},
     {"address":TRX,"balance":-1,"create_time":1},
     {"address":TRX,"balance":"NaN","create_time":1},

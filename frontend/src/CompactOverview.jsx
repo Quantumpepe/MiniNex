@@ -2,6 +2,7 @@ import React, {useMemo} from 'react';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {ArrowDownLeft, ArrowUpRight, BarChart3, Bitcoin, Settings2, Wallet} from 'lucide-react';
 import {compactChartData} from './compact.js';
+import {walletValueDisplay} from './walletValueDisplay.js';
 import {paperSparkline} from './paperPortfolio.js';
 import {livePortfolioSparkline} from './livePortfolioHistory.js';
 import {formatMoney,formatAssetMoney,formatAssetQuantity,formatNumber,formatSigned,formatTimestamp,validMarket} from './data.js';
@@ -54,7 +55,8 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     ?(lang==='de'?'Beobachteter Gesamtportfolio-Verlauf':'Observed total portfolio equity')
     :(lang==='de'?'Beobachteter Wallet-Verlauf':'Observed wallet value history');
   const collecting=lang==='de'?'Verlauf wird erfasst':'Collecting history';
-  const partial=!paperMode&&(summary?.incomplete===true||!!summary?.missingCoverage);
+  const walletDisplay=walletValueDisplay(summary,status,lang);
+  const displayedEquity=paperMode?(summary?.valuationAvailable?summary.equity:null):walletDisplay.value;
   return <section className="compact-wallet-portfolio" aria-label={label}>
     <div className="compact-wallet-top">
       <span>{label}</span>
@@ -62,7 +64,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     </div>
     <div className="compact-wallet-body">
       <div className="compact-wallet-values">
-        <strong>{summary?.valuationAvailable?formatMoney(summary.equity,lang):'—'}</strong>
+        <strong>{displayedEquity!=null?formatMoney(displayedEquity,lang):'—'}</strong>
         {paperMode&&summary?.valuationAvailable
           ? <span className={positive?'text-positive':'text-negative'}>
               {formatSigned(summary.pnl,lang)} ({summary.pnlPct>=0?'+':''}{formatNumber(summary.pnlPct,lang,2)}%)
@@ -95,8 +97,7 @@ function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,sta
     </div>
     <div className="compact-wallet-foot">
       <span>{paperMode?'PAPER':'LIVE'}</span>
-      {!paperMode&&summary?.cached&&<small>{lang==='de'?'Letzter Stand':'Last known value'}</small>}
-      {partial&&<small>{lang==='de'?'Teilwert':'Partial value'}</small>}
+      {!paperMode&&walletDisplay.message&&<small>{walletDisplay.message}</small>}
     </div>
   </section>;
 }

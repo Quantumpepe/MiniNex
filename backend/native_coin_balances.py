@@ -128,6 +128,8 @@ def _rpc_url(coin: str) -> str:
 
 
 async def _read_one(client: httpx.AsyncClient, coin: str, address: str) -> str:
+    if not _valid_address(coin, address):
+        raise ValueError("Invalid native wallet address")
     url = _rpc_url(coin)
     if coin == "DOGE":
         # BlockCypher's Dogecoin mainnet balance endpoint reports confirmed
@@ -174,6 +176,32 @@ async def _read_one(client: httpx.AsyncClient, coin: str, address: str) -> str:
         value = body["result"].get("value")
     elif coin=="XRP":
         result = body.get("result")
+        if (isinstance(result, dict) and result.get("status") == "error"
+                and result.get("error") == "actNotFound"):
+            # Pin a second account read to an independently resolved validated
+            # ledger. A generic RPC error or an unvalidated absence is not zero.
+            async def query(payload):
+                reply = await client.post(url, json=payload, headers={
+                    "Accept": "application/json", "Content-Type": "application/json"})
+                reply.raise_for_status()
+                if len(reply.content) > 8192:
+                    raise ValueError("Oversized XRP ledger response")
+                data = reply.json()
+                return data.get("result") if isinstance(data, dict) else None
+            ledger = await query({"method": "ledger", "params": [{
+                "ledger_index": "validated", "transactions": False, "expand": False}]})
+            if (not isinstance(ledger, dict) or ledger.get("status") != "success"
+                    or ledger.get("validated") is not True
+                    or type(ledger.get("ledger_index")) is not int
+                    or ledger["ledger_index"] <= 0):
+                raise ValueError("XRP validated ledger unavailable")
+            request = {"method": "account_info", "params": [{
+                "account": address, "ledger_index": ledger["ledger_index"]}]}
+            result = await query(request)
+            if (isinstance(result, dict) and result.get("status") == "error"
+                    and result.get("error") == "actNotFound"
+                    and result.get("request") == request):
+                return "0"
         if (not isinstance(result,dict) or result.get("status")!="success"
                 or result.get("validated") is not True
                 or not isinstance(result.get("account_data"),dict)
@@ -181,12 +209,13 @@ async def _read_one(client: httpx.AsyncClient, coin: str, address: str) -> str:
             raise ValueError("XRP validated ledger unavailable")
         value = result["account_data"].get("Balance")
     else:
+        # Solidity GetAccount documents {} as absence in confirmed state.
+        # The requested Base58Check address was validated before the call.
+        if body == {}:
+            return "0"
         if ("Error" in body or body.get("address")!=address):
             raise ValueError("TRON confirmed account unavailable")
-        # A zero may only come from a clearly identified existing account.
-        # Missing/malformed account data is unavailable, never fabricated 0.
-        if "balance" not in body and "create_time" not in body:
-            raise ValueError("TRON account not verifiably activated")
+        # In an identified account, omitted balance is protobuf's default 0.
         value = body.get("balance",0)
     return _units(_parse_quantity(value),CHAINS[coin][4])
 

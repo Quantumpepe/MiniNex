@@ -113,3 +113,14 @@ def test_wallet_missing_keeps_empty_history_without_leaking_another_user(monkeyp
     assert result["source_status"] == "wallet_missing"
     assert result["items"] == []
     assert result["explorer_address_url"] is None
+
+
+def test_official_uni_transfer_is_recognized_and_typo_contract_is_rejected():
+    row = {"tx_hash": HASH, "from": {"hash": OUTSIDE}, "to": {"hash": ADDR},
+           "block_number": 1, "timestamp": "2026-12-06T14:00:00Z",
+           "token": {"type": "ERC-20", "address_hash": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984"},
+           "total": {"value": "2500000000000000000", "decimals": "18"}}
+    event = chains.evm_token_transfer(row, ADDR, "ETH")
+    assert event["asset"] == "UNI" and event["quantity"] == "2.5"
+    row["token"]["address_hash"] = "0x1f9840a85d5af5bf1d1762f925bddadc4201f984"
+    assert chains.evm_token_transfer(row, ADDR, "ETH") is None
