@@ -53,5 +53,7 @@ def test_database_history_survives_restart_and_pages_all_owner_points(monkeypatc
         assert row in restored
     finally:
         with psycopg.connect(dsn) as conn:
+            conn.execute("DELETE FROM mininex_portfolio_observations WHERE privy_did=%s",(did,))
+            conn.execute("DELETE FROM mininex_portfolio_schedule WHERE privy_did=%s",(did,))
             conn.execute("DELETE FROM mininex_accounts WHERE privy_did=%s",(did,))
         archive._CACHE.clear();archive._SAVED.clear()
