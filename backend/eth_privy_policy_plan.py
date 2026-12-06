@@ -30,7 +30,8 @@ from .eth_privy_user_policy_blueprint import (
     build_eth_privy_user_policy_blueprint,
     inspect_eth_user_policy_blueprint,
 )
-from .coingecko_provider import coingecko_request_settings
+from .coingecko_reference import spot_references
+from .alternative_usd_reference import fetch_verified_references, reference_source
 from .eth_user_enrollment_preflight import get_eth_user_enrollment_preflight
 from .eth_user_consent import _require_enrollment_evidence, _require_policy_roles
 from .storage import _safe_did
@@ -123,27 +124,8 @@ async def fetch_reference_prices() -> dict:
     Pro hostname, never leaked to a mobile wallet or appended to a URL.
     This uses the same transport routing as every other live EVM coin.
     """
-    url, private_headers, _interval = coingecko_request_settings("/simple/price")
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(7.0), follow_redirects=False,
-        ) as client:
-            response = await client.get(
-                url,
-                params={
-                    "ids": ",".join(_PRICE_ASSETS),
-                    "vs_currencies": "usd",
-                    "include_last_updated_at": "true",
-                },
-                headers={"Accept": "application/json", **private_headers},
-            )
-            response.raise_for_status()
-            if len(response.content) > 24_000:
-                raise ValueError("Oversized price snapshot")
-            payload = response.json()
-            if type(payload) is not dict:
-                raise ValueError("Unrecognized quote payload")
-            return payload
+        return await fetch_verified_references(spot_references, ("ETH", "USDC", "USDT"))
     except (httpx.HTTPError, ValueError, TypeError):
         LOG.warning("ETH reference price snapshot unavailable")
         raise HTTPException(503, "Fresh ETH/stablecoin references unavailable") from None
@@ -189,7 +171,7 @@ def build_verified_eth_policy_candidate(
             "max_order_usd": values["order"],
             "max_daily_turnover_usd": values["daily"],
             "capital_usd": values["capital"],
-            "reference_price_source": "CoinGecko read-only spot",
+            "reference_price_source": reference_source(snapshot)+" read-only spot",
             "caps": caps,
             "expires_at_unix": now + _POLICY_DRAFT_LIFETIME_SEC,
             "sha256": digest,
@@ -243,5 +225,5 @@ async def get_eth_policy_candidate_preflight(did: str) -> dict:
     base["policy_candidate_valid"] = True
     base["policy_candidate_sha256"] = plan["snapshot"]["sha256"]
     base["policy_candidate_expiration_unix"] = plan["snapshot"]["expires_at_unix"]
-    base["reference_price_source"] = "CoinGecko"
+    base["reference_price_source"] = reference_source(prices)
     return base

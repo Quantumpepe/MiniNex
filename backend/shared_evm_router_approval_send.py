@@ -249,6 +249,10 @@ def _finish(*,did:str,asset:str,key:str,digest:str,tx_hash:str|None)->str:
     return state
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def submit_scoped_router_approval_once(
     *,did:str,asset:str,side:str,stable:str,amount_atomic:int,
     budget_revision:int,signal_event_id:str,client:httpx.AsyncClient,

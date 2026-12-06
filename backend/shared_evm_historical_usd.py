@@ -11,18 +11,22 @@ from decimal import Decimal, InvalidOperation
 import json
 import logging
 import time
+import asyncio
+import copy
+from collections import OrderedDict
+import weakref
 
 import httpx
 from fastapi import HTTPException
 
 from .coingecko_provider import coingecko_request_settings, COIN_IDS
+from .coingecko_usage import tracked_get
 
 # Keep the historical EVM-asset allowlist; resolve IDs centrally.
 _IDS={asset: COIN_IDS[asset] for asset in (
     "ETH", "BNB", "POL", "AVAX", "LINK", "QNT", "UNI", "ARB", "USDC", "USDT"
 )}
 LOG=logging.getLogger("mininex.real_historical_usd")
-_BASE="https://api.coingecko.com/api/v3/coins"
 _MAX_QUOTE_GAP=180
 _MAX_HISTORY_AGE=90*86400
 
@@ -75,7 +79,7 @@ def pick_historical_usd_observation(
     }
 
 
-async def fetch_recent_historical_usd_observation(
+async def _fetch_recent_historical_usd_observation(
     *,asset:str,block_unix:int,client:httpx.AsyncClient,
     now:int|None=None,
 )->dict:
@@ -96,10 +100,14 @@ async def fetch_recent_historical_usd_observation(
     endpoint, auth_headers, _ = coingecko_request_settings(
         f"/coins/{_IDS[asset]}/market_chart/range")
     try:
-        res=await client.get(
-            endpoint,
+        res=await tracked_get(client, endpoint, category="history",
             params={"vs_currency":"usd","from":start,"to":end},
             headers={"Accept":"application/json", **auth_headers})
+        if res.status_code == 429:
+            raw = res.headers.get("Retry-After", "300")
+            delay = max(300, min(3600, int(raw))) if raw.isascii() and raw.isdecimal() else 300
+            raise HTTPException(503, "Historical provider rate limited",
+                                headers={"Retry-After": str(delay)})
         res.raise_for_status()
         if len(res.content)>120000:
             raise ValueError("Oversized historical provider data")
@@ -109,3 +117,47 @@ async def fetch_recent_historical_usd_observation(
     except (httpx.HTTPError,UnicodeDecodeError,ValueError,TypeError):
         LOG.warning("Original historical USD reference missing")
         raise HTTPException(503,"Cannot value execution costs at historical rate") from None
+
+
+_HISTORY_STATES = weakref.WeakKeyDictionary()
+
+
+async def fetch_recent_historical_usd_observation(*, asset, block_unix, client, now=None):
+    """Coalesce exact execution lookups; bounded positive/negative evidence cache.
+
+Serialized history is independent of spot and trading. Only successful validated
+historical observations are cached; spot data can never enter this path.
+"""
+    current = int(time.time()) if now is None else now
+    if (asset not in _IDS or type(block_unix) is not int or block_unix <= 0
+            or block_unix > current+10 or current-block_unix > _MAX_HISTORY_AGE):
+        raise ValueError("Recent exact historical rate unavailable")
+    endpoint, headers, _ = coingecko_request_settings(f"/coins/{_IDS[asset]}/market_chart/range")
+    identity = (endpoint, tuple(sorted(headers.items())), block_unix)
+    provider_key = ("provider", endpoint.split("/coins/")[0], tuple(sorted(headers.items())))
+    loop = asyncio.get_running_loop()
+    lock, entries = _HISTORY_STATES.setdefault(loop, (asyncio.Lock(), OrderedDict()))
+    async with lock:
+        blocked = entries.get(provider_key)
+        if blocked and time.monotonic() < blocked[0]:
+            raise HTTPException(503, "Historical provider rate limited")
+        cached = entries.get(identity)
+        if cached and time.monotonic() < cached[0]:
+            entries.move_to_end(identity)
+            if cached[1] is None:
+                raise HTTPException(503, "Cannot value execution costs at historical rate")
+            return copy.deepcopy(cached[1])
+        try:
+            result = await _fetch_recent_historical_usd_observation(
+                asset=asset, block_unix=block_unix, client=client, now=current)
+        except HTTPException as exc:
+            entries[identity] = (time.monotonic()+300, None)
+            if exc.headers and "Retry-After" in exc.headers:
+                entries[provider_key] = (time.monotonic()+int(exc.headers["Retry-After"]), None)
+            raise
+        else:
+            entries[identity] = (time.monotonic()+300, copy.deepcopy(result))
+            return result
+        finally:
+            while len(entries) > 128:
+                entries.popitem(last=False)

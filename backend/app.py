@@ -243,7 +243,11 @@ def home():
 @app.get("/health")
 def health():
     # Deployment health != independently verified market data.
-    return {"status": "ok"}
+    result={"status": "ok"}
+    revision=os.getenv("RENDER_GIT_COMMIT", "")
+    if len(revision)==40 and all(c in "0123456789abcdef" for c in revision):
+        result["build_commit"]=revision
+    return result
 
 
 @app.get("/api/updates/latest")
@@ -1510,6 +1514,15 @@ def owner_evm_order_status(
         get_owner_live_evm_order_status(did,asset=asset,limit=limit),
         headers={"Cache-Control":"private, no-store",
                  "X-Content-Type-Options":"nosniff"})
+
+
+@app.get("/api/live/home-history")
+def owner_live_home_history(scope: str = "ALL",
+                           authorization: str | None = Header(default=None)):
+    from .live_home_history import read_live_home_history
+    did=verify_privy_bearer(authorization)["user_id"]
+    return JSONResponse(read_live_home_history(did,scope), headers={
+        "Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
 
 
 @app.get("/api/live/evm/verified-fills/{asset}")

@@ -7,18 +7,17 @@ A spot price can NEVER authorize an actual swap or represent realized PnL.
 """
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal,ROUND_FLOOR,InvalidOperation,localcontext
-import logging
 import time
 
 import httpx
 from fastapi import HTTPException
 
 from .shared_evm_swap_receipts import _pair
-from .coingecko_provider import coingecko_request_settings, COIN_IDS
+from .coingecko_provider import COIN_IDS
+from .coingecko_reference import spot_references
+from .alternative_usd_reference import fetch_verified_references, reference_source
 
-LOG=logging.getLogger("mininex.evm_policy_market_caps")
 _IDS={asset:COIN_IDS[asset] for asset in (
     "BTC","ETH","BNB","SOL","XRP","TRX","POL","AVAX","LINK","QNT","UNI","ARB","USDC","USDT"
 )}
@@ -26,8 +25,6 @@ _IDS={asset:COIN_IDS[asset] for asset in (
 # for every user/coin on each strategy tick. It is not a trading throttle:
 # the original DEX quote, balance and Privy consent remain independently fresh.
 _MAX_STALENESS_SEC=90
-_REFERENCE_LOCK=asyncio.Lock()
-_REFERENCE_CACHE:dict|None=None
 
 
 def _price(payload:object,asset:str,now:int)->Decimal:
@@ -92,7 +89,7 @@ def derive_user_budget_evm_atomic_caps(
         "budget_usd_user_selected":(budget_usd if type(budget_usd) is int
                                      else format(budget,"f")),
         "pricing_snapshot_unix":now,
-        "price_feed":"COINGECKO_REFERENCE_ONLY",
+        "price_feed":reference_source(snapshot)+"_REFERENCE_ONLY",
         "swap_quote_ready":False,
         "privy_grant_created":False,
     }
@@ -109,44 +106,15 @@ async def fetch_evm_policy_reference_rates(asset:str,stable:str)->dict:
     # both Ethereum stables even where the legacy local router supports one.
     if asset not in _IDS or asset in ("USDC","USDT") or stable not in ("USDC","USDT"):
         raise ValueError("Unknown settlement reference pair")
-    endpoint,auth_headers,interval=coingecko_request_settings("/simple/price")
-    global _REFERENCE_CACHE
-    async with _REFERENCE_LOCK:
+    try:
+        payload=await fetch_verified_references(spot_references, (asset, stable))
         now=int(time.time())
-        cache=_REFERENCE_CACHE
-        if (type(cache) is dict and cache.get("endpoint")==endpoint
-                and 0<=now-cache.get("fetched_at",0)<=interval):
-            try:
-                _price(cache["payload"],asset,now)
-                _price(cache["payload"],stable,now)
-                return cache["payload"]
-            except (ValueError,KeyError,TypeError):
-                # Never treat an old cached coin price as a fresh market rate.
-                pass
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(7.0),follow_redirects=False,
-            ) as client:
-                response=await client.get(
-                    endpoint,params={
-                        "ids":",".join(dict.fromkeys(_IDS.values())),
-                        "vs_currencies":"usd",
-                        "include_last_updated_at":"true",
-                    },headers={"Accept":"application/json",**auth_headers})
-                response.raise_for_status()
-                if len(response.content)>24_000:
-                    raise ValueError("Oversized EVM policy reference quote")
-                payload=response.json()
-            now=int(time.time())
-            _price(payload,asset,now)
-            _price(payload,stable,now)
-            _REFERENCE_CACHE={
-                "endpoint":endpoint,"fetched_at":now,"payload":payload,
-            }
-            return payload
-        except (httpx.HTTPError,TypeError,ValueError):
-            LOG.warning("EVM user policy market reference unavailable")
-            raise HTTPException(503,"Fresh token USD references unavailable") from None
+        _price(payload,asset,now)
+        _price(payload,stable,now)
+        return payload
+    except (httpx.HTTPError,TypeError,ValueError):
+        # Failed callers cannot bypass the shared provider retry deadline.
+        raise HTTPException(503,"Fresh token USD references unavailable") from None
 
 
 def derive_ethereum_settlement_atomic_caps(*,asset,stable,budget_usd,snapshot,now):

@@ -7,6 +7,7 @@ fee-payment claim may be inferred from this history.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from decimal import Decimal, localcontext
 import logging
 
@@ -87,16 +88,19 @@ def _cross_fill_row(row,asset):
         "native_coin_cycle_complete":False,"realized_net_usd":None,"performance_fee_paid":False}
 
 
-def get_owner_evm_fill_history(did:str,*,asset:str,limit:int=30)->dict:
+def get_owner_evm_fill_history(did:str,*,asset:str,limit:int=30,
+                               _connection=None,include_valuation:bool=True)->dict:
     did=_safe_did(did)
     if type(asset) is not str or asset not in _ASSETS:
         raise HTTPException(404,"No finalized EVM trade history for asset")
     if type(limit) is not int or not 1<=limit<=50:
         raise HTTPException(422,"Invalid fill history limit")
     try:
-        url=_db_url()
-        _ensure_schema(url)
-        with psycopg.connect(url,connect_timeout=6) as conn:
+        if _connection is None:
+            url=_db_url()
+            _ensure_schema(url)
+        with (nullcontext(_connection) if _connection is not None
+              else psycopg.connect(url,connect_timeout=6)) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """SELECT asset,chain_id,intent_key,tx_hash,wallet_address,
@@ -126,7 +130,7 @@ def get_owner_evm_fill_history(did:str,*,asset:str,limit:int=30)->dict:
         parsed=parsed[:limit]
         # Attach a separate read-only valuation. Do not change the legacy
         # fee-paid flags or infer custody/fee authorization from a quote.
-        if any(fill["side"]=="SELL" for fill in parsed):
+        if include_valuation and any(fill["side"]=="SELL" for fill in parsed):
             from .staged_net_valuation import read_owner_realized_net
             try:
                 valuations={v["fill_key"]:v for v in read_owner_realized_net(did,asset)}

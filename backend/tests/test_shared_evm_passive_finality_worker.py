@@ -65,11 +65,11 @@ def test_worker_joins_submitted_and_finalizes_without_resend(monkeypatch):
 def test_live_worker_executes_receipt_finality_before_native_completion():
     import inspect
     from backend.shared_evm_live_worker import SharedEvmLiveWorker
-    source=inspect.getsource(SharedEvmLiveWorker._run)
+    source=inspect.getsource(SharedEvmLiveWorker._run_reconciliation)
     assert source.index("reconcile_submitted_evm_swaps_once()")<source.index(
         "reconcile_native_buy_cycle_once(client=client)")
-    assert source.index("reconcile_native_sell_once(client=client)")<source.index(
-        "reconcile_verified_erc20_fees_once(client=client,capture_only=True)")
+    assert source.index("reconcile_native_buy_cycle_once(client=client)")<source.index(
+        "reconcile_native_sell_once(client=client)")
 
 
 def test_original_db_receipt_scan_includes_arbitrum_submissions(monkeypatch):

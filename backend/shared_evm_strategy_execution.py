@@ -124,6 +124,10 @@ def verified_evm_quote_usd_notional(
         raise ValueError("EVM amount or current USD reference unverified") from None
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def execute_internal_evm_strategy_signal(
     *,did:str,asset:str,strategy_run_id:str,signal_event_id:str,
     side:str,stable:str,amount:str,budget_revision:int,

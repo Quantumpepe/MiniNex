@@ -78,6 +78,10 @@ async def _submit(did,order,record,prepared,client):
             "settlement_verified":False,"can_submit":False}
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def advance_across_order(did,*,row,client):
     asset=row["asset"]
     order=await asyncio.to_thread(read_open_order,did,asset)
@@ -98,6 +102,7 @@ async def advance_across_order(did,*,row,client):
     return await _submit(did,order,record,await _prepare(client,order,record),client)
 
 
+@coordinate_owner
 async def start_across_staged_order(*,did,asset,side,stable,budget_revision,amount,client,
         budget_usd,session_started_at,signal_time,ordinary_exit_review=None):
     from .ethereum_settlement_auto_plan import read_cross_evm_funding

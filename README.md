@@ -203,9 +203,21 @@ strategies and live execution guards are separate and unchanged.
 - Primary displayed spot feed: Binance USDT mini-tickers; Kraken USD market
   bid/ask is an independent reference when a verified exact Kraken spot
   USD market exists, otherwise CoinGecko is required.
-- CoinGecko public/no-key usage: **one request for all ten coins per 120 seconds**
+- CoinGecko public/no-key usage: **one shared request for all twelve coins plus USDC/USDT per 120 seconds**
   (~21,600 requests over a 30-day month at continuous uptime), rather than
   a separate call per user or per coin.
+- Authenticated spot polling defaults to 60 seconds (about 43,200 batches per
+  30 days per process). Historical requests and other applications are additional;
+  these estimates are not account credit measurements or a subscription guarantee.
+- LIVE policy/native funding references and PAPER gas models can use verified
+  Bitstamp USD or Coinbase USD markets when CoinGecko data is unavailable or
+  stale. Original provider timestamps, exact enabled USD markets, spread and
+  stablecoin checks are mandatory. Missing markets remain unavailable; USDT is
+  never silently treated as USD. These sources do not authorize execution.
+- Historical execution valuation stays separate: exact block-time evidence,
+  shared short-lived lookup caching and provider-wide 429 cooldown. Process
+  counters distinguish spot/history requests and HTTP results without secrets.
+  See [the price-source and usage audit](docs/price-sources-package-3.md).
 - On HTTP 429, retry only after an exponential cooldown (starting at five
   minutes, up to 30 minutes), respecting a longer valid `Retry-After` header.
   Network errors also back off. No source is marked verified after expiry.

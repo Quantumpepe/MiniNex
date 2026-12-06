@@ -137,7 +137,7 @@ def _original_native_order_row(row:object,asset:str)->dict:
 
 
 def get_owner_native_live_order_status(
-    did:str,*,asset:str,limit:int=20,
+    did:str,*,asset:str,limit:int=20,_connection=None,
 )->dict:
     did=_safe_did(did)
     if asset not in _ASSETS:
@@ -145,9 +145,12 @@ def get_owner_native_live_order_status(
     if type(limit) is not int or not 1<=limit<=50:
         raise HTTPException(422,"Invalid original native history page")
     try:
-        db=_db_url()
-        _ensure_schema(db)
-        with psycopg.connect(db,connect_timeout=6) as conn:
+        from contextlib import nullcontext
+        if _connection is None:
+            db=_db_url()
+            _ensure_schema(db)
+        with (nullcontext(_connection) if _connection is not None
+              else psycopg.connect(db,connect_timeout=6)) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """SELECT asset,side,stable,intent_key,status,chain,

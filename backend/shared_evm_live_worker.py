@@ -1,12 +1,11 @@
-"""Owner-started LIVE EVM strategist for the shared five-asset execution path.
+"""Owner-started LIVE strategist for twelve Ethereum-settled assets.
 
 No PAPER orders, simulated balances, client-supplied signals or arbitrary
 order/day limits. The same verified market momentum function serves all
-six EVM assets (including existing ETH). Owner settings and actual source
+twelve assets. Owner settings and actual source
 token balances/Router02 allowances determine trade quantities.
 
-Native BNB/POL/AVAX require the pending one-shot native conversion sender
-before automated swaps can be activated. This worker never leaves a
+Native routes require their verified staged settlement. This worker never leaves a
 wrapped-native position under a misleading "completed native" claim.
 """
 from __future__ import annotations
@@ -47,6 +46,8 @@ from .shared_evm_native_sell_deposit import (
     prepare_original_native_sell_amount,submit_internal_native_evm_sell_deposit,
 )
 from .storage import _db_url,_ensure_schema,_safe_did
+from .live_owner_coordination import coordinate_owner
+from .live_session_dispatch import LiveSessionDispatch
 
 LOG=logging.getLogger("mininex.shared_evm_auto_live")
 _INTERVAL_SECONDS=30
@@ -57,7 +58,7 @@ _CROSS_EVM=frozenset(("BNB","POL","AVAX","ARB"))
 # Rotate the worker query across all owner-activated sessions. This is a
 # database work page only; it never restricts trading volumes or active users.
 _EVM_SESSION_PAGE_LOCK=Lock()
-_EVM_SESSION_PAGE_OFFSET=0
+_EVM_SESSION_PAGE_AFTER=("", "")
 
 
 def evm_auto_worker_enabled()->bool:
@@ -83,8 +84,8 @@ def _persist_evm_worker_heartbeat()->None:
                    SET last_poll_at=now(),status='RUNNING'""")
 
 
-def owner_started_evm_sessions(limit:int=20)->list[dict]:
-    """Read only ACTIVE owner-started sessions with unchanged coin settings.
+def owner_started_evm_sessions(limit:int=20,*,after=None,wrap:bool=True)->list[dict]:
+    """Read eligible owner-started ACTIVE/EXIT_PENDING sessions by stable key.
 
     The trusted send path independently checks fresh remote Privy consent,
     policy, scoped signer/quorum, budget and ACTIVE session under SQL lock.
@@ -93,7 +94,10 @@ def owner_started_evm_sessions(limit:int=20)->list[dict]:
         return []
     if type(limit) is not int or not 1<=limit<=100:
         raise ValueError("Invalid EVM session scan page")
-    global _EVM_SESSION_PAGE_OFFSET
+    global _EVM_SESSION_PAGE_AFTER
+    if after is not None and (type(after) is not tuple or len(after)!=2
+                             or any(type(v) is not str for v in after)):
+        raise ValueError("Invalid EVM session cursor")
     db=_db_url()
     _ensure_schema(db)
     sql="""SELECT s.privy_did,s.asset,s.stable,s.chain_id,
@@ -163,19 +167,21 @@ def owner_started_evm_sessions(limit:int=20)->list[dict]:
                         AND (c.scopes_json->s.asset->>'expires_at')::bigint>
                             extract(epoch from now())::bigint)
                      )
-                   ORDER BY s.updated_at ASC,s.privy_did,s.asset
-                   LIMIT %s OFFSET %s"""
+                     AND (s.privy_did,s.asset)>(%s,%s)
+                   ORDER BY s.privy_did,s.asset
+                   LIMIT %s"""
     with _EVM_SESSION_PAGE_LOCK:
-        offset=_EVM_SESSION_PAGE_OFFSET
+        cursor=(_EVM_SESSION_PAGE_AFTER if wrap else (after or ("", "")))
         with psycopg.connect(db,connect_timeout=6) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(sql,(limit,offset))
+                cur.execute(sql,(*cursor,limit))
                 page=list(cur.fetchall())
-                if not page and offset:
-                    offset=0
-                    cur.execute(sql,(limit,0))
+                if not page and wrap and cursor!=("", ""):
+                    cur.execute(sql,("","",limit))
                     page=list(cur.fetchall())
-        _EVM_SESSION_PAGE_OFFSET=offset+len(page)
+        if wrap:
+            _EVM_SESSION_PAGE_AFTER=((page[-1]["privy_did"],page[-1]["asset"])
+                                     if page else ("", ""))
     return page
 
 
@@ -270,6 +276,7 @@ def exact_user_coin_live_amount(
         return None
 
 
+@coordinate_owner
 async def execute_owner_evm_live_tick(
     row:dict,*,market,client:httpx.AsyncClient,
     now:float|None=None,
@@ -339,8 +346,18 @@ async def execute_owner_evm_live_tick(
     _pair(asset,stable,side)
     pair=_pair(asset,stable,side)
     probe=format(Decimal(1).scaleb(-pair["source_decimals"]),"f")
-    evidence=await check_evm_source_allowance(
-        did,asset=asset,side=side,stable=stable,amount=probe)
+    if asset in _NATIVE and side=="SELL":
+        evidence=await check_evm_source_allowance(
+            did,asset=asset,side=side,stable=stable,amount=probe)
+    else:
+        # Independent read-only requests overlap. Do not prefetch executable
+        # quotes or reserve funds outside the original owner coordination.
+        evidence,prices=await asyncio.gather(
+            check_evm_source_allowance(did,asset=asset,side=side,stable=stable,amount=probe),
+            fetch_evm_policy_reference_rates(asset,stable),return_exceptions=True)
+        for result in (evidence,prices):
+            if isinstance(result,BaseException):
+                raise result
     run="owner_"+row["started_by_owner_at"].astimezone(
         timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     event="market_"+str(int(current//60))
@@ -417,13 +434,16 @@ async def execute_owner_evm_live_tick(
     # The BUY allowance inspection already includes the current target
     # token inventory from the same onchain RPC batch. No extra wallet
     # roundtrip is needed to enforce owner-selected coin allocation.
-    prices=await fetch_evm_policy_reference_rates(asset,stable)
+    # Validate against time AFTER the RPC wait, not the earlier signal time.
+    reference_now=int(time.time()) if now is None else int(now)
+    _price(prices,asset,reference_now)
+    _price(prices,stable,reference_now)
     pending_buy_usd=row["pending_buy_usd"]
     if side=="BUY":
         # Size the next order against spendable cash rather than the full
         # wallet balance. A protected profit is not a new coin allocation.
         shared=await asyncio.to_thread(read_pending_ethereum_funding,did,
-            asset=asset,stable=stable,stable_usd=_price(prices,stable,int(current)))
+            asset=asset,stable=stable,stable_usd=_price(prices,stable,reference_now))
         withheld=Decimal(shared["pending_wallet_stable_atomic"]).scaleb(-6)
         if not withheld.is_finite() or withheld<0:
             raise ValueError("Original protected funding unavailable")
@@ -433,7 +453,7 @@ async def execute_owner_evm_live_tick(
     amount=exact_user_coin_live_amount(
         asset=asset,side=side,stable=stable,
         budget_usd=row["budget_usd"],source_evidence=evidence,
-        prices=prices,now=int(current),
+        prices=prices,now=int(time.time()) if now is None else int(now),
         pending_buy_usd=pending_buy_usd,
         ignore_allowance=True)
     if amount is None:
@@ -487,7 +507,7 @@ async def execute_owner_evm_live_tick(
 async def run_owner_evm_live_batch(
     rows:list[dict],*,market,client:httpx.AsyncClient,
 )->dict:
-    """Parallelize different wallets/chains; serialize a wallet's same chain.
+    """Compatibility batch helper; the continuous worker uses a dispatcher.
 
     An Ethereum wallet has one shared nonce for LINK and UNI. Processing
     their granted sessions concurrently could race two durable claims, even
@@ -502,9 +522,8 @@ async def run_owner_evm_live_batch(
                 or type(row.get("chain_id")) is not int):
             invalid+=1
             continue
-        groups.setdefault(
-            (row["privy_did"],row["chain_id"]),[]
-        ).append(row)
+        # Remote coin chains still share the owner's Ethereum settlement.
+        groups.setdefault((row["privy_did"],1),[]).append(row)
 
     async def one_wallet_chain(sessions:list[dict])->tuple[int,int]:
         attempted=0
@@ -543,8 +562,16 @@ class SharedEvmLiveWorker:
         self._task=None
         self._bridge_task=None
         self._net_accounting_task=None
+        self._token_accounting_task=None
+        self._reconciliation_task=None
 
     async def start(self)->None:
+        if evm_auto_worker_enabled() and self._reconciliation_task is None:
+            self._reconciliation_task=asyncio.create_task(
+                self._run_reconciliation(),name="mininex-live-reconciliation")
+        if evm_auto_worker_enabled() and self._token_accounting_task is None:
+            self._token_accounting_task=asyncio.create_task(
+                self._run_token_accounting(),name="mininex-token-history-accounting")
         if evm_auto_worker_enabled() and self._task is None:
             self._task=asyncio.create_task(
                 self._run(),name="mininex-shared-evm-auto-live")
@@ -556,14 +583,36 @@ class SharedEvmLiveWorker:
                 self._run_net_accounting(),name="mininex-staged-net-accounting")
 
     async def stop(self)->None:
-        tasks=[t for t in (self._task,self._bridge_task,self._net_accounting_task) if t is not None]
+        tasks=[t for t in (self._task,self._bridge_task,self._net_accounting_task,
+                           self._token_accounting_task,self._reconciliation_task) if t is not None]
         self._task=None
         self._bridge_task=None
         self._net_accounting_task=None
+        self._token_accounting_task=None
+        self._reconciliation_task=None
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def _run_token_accounting(self):
+        """Capture immutable historical rates without holding the signal loop.
+
+        This path cannot sign, send or create fee obligations. Send-capable
+        reconciliation uses the shared owner coordinator in its own task.
+        One capture task prevents overlapping historical passes.
+        """
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12),follow_redirects=False) as client:
+            while True:
+                await asyncio.sleep(_INTERVAL_SECONDS)
+                if not evm_auto_worker_enabled():
+                    continue
+                try:
+                    await reconcile_verified_erc20_fees_once(client=client,capture_only=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOG.exception("Verified EVM token accounting needs reconciliation")
 
     async def _run_net_accounting(self):
         from .staged_net_valuation import reconcile_staged_net_valuations_once
@@ -633,26 +682,53 @@ class SharedEvmLiveWorker:
                 LOG.exception("Original Across staged finality unavailable")
 
     async def _run(self)->None:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12),follow_redirects=False) as client:
+            async def execute(row):
+                await execute_owner_evm_live_tick(row,market=self.market,client=client)
+            dispatch=LiveSessionDispatch(execute,evm_auto_worker_enabled)
+            try:
+                while True:
+                    started=time.monotonic()
+                    if evm_auto_worker_enabled():
+                        try:
+                            await asyncio.to_thread(_persist_evm_worker_heartbeat)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            LOG.exception("LIVE EVM worker heartbeat persistence failed")
+                        cursor=None
+                        seen=set()
+                        try:
+                            while evm_auto_worker_enabled():
+                                sessions=await asyncio.to_thread(
+                                    owner_started_evm_sessions,100,after=cursor,wrap=False)
+                                if not sessions:
+                                    dispatch.discard_missing(seen)
+                                    break
+                                seen.update((r["privy_did"],r["asset"]) for r in sessions)
+                                dispatch.submit(sessions)
+                                cursor=(sessions[-1]["privy_did"],sessions[-1]["asset"])
+                                if len(sessions)<100:
+                                    dispatch.discard_missing(seen)
+                                    break
+                                # Continue the scan without a 30s delay per page.
+                                await asyncio.sleep(0)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            # A failed scan is not proof that queued sessions vanished.
+                            LOG.exception("LIVE EVM owner-session scan unavailable")
+                    # Monotonic cadence: scan runtime is part of the 30s period.
+                    # No catch-up burst and no cancellation of uncertain sends.
+                    await asyncio.sleep(max(0,_INTERVAL_SECONDS-(time.monotonic()-started)))
+            finally:
+                await dispatch.stop()
+
+    async def _run_reconciliation(self)->None:
         while True:
             await asyncio.sleep(_INTERVAL_SECONDS)
             if not evm_auto_worker_enabled():
                 continue
-            try:
-                await asyncio.to_thread(_persist_evm_worker_heartbeat)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                LOG.exception("LIVE EVM worker heartbeat persistence failed")
-            try:
-                sessions=await asyncio.to_thread(owner_started_evm_sessions)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # A failed ACTIVE-session query must not strand transactions
-                # already sent by Privy. Receipt finality and HWM readbacks
-                # operate independently of the current trading session.
-                LOG.exception("LIVE EVM owner-session scan unavailable")
-                sessions=[]
             async with httpx.AsyncClient(
                     timeout=httpx.Timeout(12),follow_redirects=False) as client:
                 try:
@@ -688,15 +764,6 @@ class SharedEvmLiveWorker:
                     raise
                 except Exception:
                     LOG.exception("Original native EVM SELL reconciliation unavailable")
-                # Passive cost/HWM reconciliation is independent of an
-                # individual coin's current ACTIVE vs PAUSED trading state.
-                # Never send a fee wallet transfer or block new trade signals.
-                try:
-                    await reconcile_verified_erc20_fees_once(client=client,capture_only=True)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    LOG.exception("Verified EVM token accounting needs reconciliation")
                 try:
                     # Confirm and credit previously sent exact Treasury fees,
                     # even if the original user later revokes auto permission.
@@ -713,7 +780,3 @@ class SharedEvmLiveWorker:
                     raise
                 except Exception:
                     LOG.exception("Owner-authorized EVM automatic fee batch unavailable")
-                # Run independent wallets/chains without an unnecessary
-                # global serial wait, but never race a nonce on one chain.
-                await run_owner_evm_live_batch(
-                    sessions,market=self.market,client=client)

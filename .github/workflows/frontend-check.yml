@@ -35,6 +35,8 @@ jobs:
           echo "MININEX_BUILD_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
       - name: Unit tests
         run: npm test
+      - name: Test backend readiness gate
+        run: python3 -m unittest discover -s scripts/tests -p test_wait_backend_ready.py
       - name: Validate production bundle
         run: npm run build
         env:
@@ -93,6 +95,8 @@ jobs:
           unzip -Z1 "$RUNNER_TEMP/mininex-web.zip" | grep -Fxq 'index.html'
           test "$(stat -c '%s' "$RUNNER_TEMP/mininex-web.zip")" -lt 41943040
           sha256sum "$RUNNER_TEMP/mininex-web.zip" | cut -d ' ' -f1 > "$RUNNER_TEMP/mininex-web.sha256"
+      - name: Wait for the matching backend before OTA publication
+        run: python3 scripts/wait_backend_ready.py --commit "$GITHUB_SHA"
       - name: Publish passed web-only OTA release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -189,6 +189,46 @@ def test_unverified_market_signal_cannot_touch_wallet(monkeypatch):
     assert actions==["WAIT"]
 
 
+def test_wallet_and_reference_reads_overlap_without_sending_early(monkeypatch):
+    actions=use_tick_mocks(monkeypatch)
+    async def run():
+        wallet_started=asyncio.Event()
+        price_started=asyncio.Event()
+        async def wallet(*args,**kw):
+            wallet_started.set()
+            await asyncio.wait_for(price_started.wait(),2)
+            return evidence("LINK","BUY",source="5000",allowance="5000")
+        async def price(asset,stable):
+            price_started.set()
+            await asyncio.wait_for(wallet_started.wait(),2)
+            return {_IDS[k]:{"usd":v,"last_updated_at":10000}
+                    for k,v in ((asset,8),(stable,1))}
+        monkeypatch.setattr(worker,"check_evm_source_allowance",wallet)
+        monkeypatch.setattr(worker,"fetch_evm_policy_reference_rates",price)
+        async with httpx.AsyncClient() as client:
+            return await worker.execute_owner_evm_live_tick(
+                session(),market=object(),client=client,now=10000)
+    assert asyncio.run(run())["state"]=="SUBMITTED"
+    assert len([a for a in actions if isinstance(a,tuple)
+                and a[0]=="original_single_execution"])==1
+
+
+def test_price_aging_during_wallet_rpc_fails_before_send(monkeypatch):
+    actions=use_tick_mocks(monkeypatch)
+    clock=[10000]
+    monkeypatch.setattr(worker.time,"time",lambda:clock[0])
+    async def wallet(*args,**kw):
+        clock[0]=10100
+        return evidence("LINK","BUY",source="5000",allowance="5000")
+    monkeypatch.setattr(worker,"check_evm_source_allowance",wallet)
+    async def run():
+        async with httpx.AsyncClient() as client:
+            return await worker.execute_owner_evm_live_tick(session(),market=object(),client=client)
+    with pytest.raises(ValueError,match="fresh"):
+        asyncio.run(run())
+    assert not any(isinstance(a,tuple) and a[0]=="original_single_execution" for a in actions)
+
+
 class DB:
     def __enter__(self):return self
     def __exit__(self,*args):return False
@@ -423,31 +463,32 @@ def test_session_query_failure_does_not_strand_prior_onchain_settlements(monkeyp
     monkeypatch.setattr(worker,"reconcile_auto_fee_receipts_once",treasury_finality)
     monkeypatch.setattr(worker,"run_owner_approved_auto_fee_batch",fee_batch)
     async def run():
-        await worker.SharedEvmLiveWorker(market=object())._run()
+        await worker.SharedEvmLiveWorker(market=object())._run_reconciliation()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(run())
-    assert calls==["approvals","swaps","native_buy","native_sell","historical",
+    assert calls==["approvals","swaps","native_buy","native_sell",
                    "treasury_finality","fee_batch"]
 
 
 def test_shared_live_session_scan_rotates_across_all_six_evm_assets(monkeypatch):
     """A stable first page of LIVE wallets must not starve newer coin sessions."""
     all_sessions=[session(asset) for asset in
-                  ("BNB","POL","AVAX","LINK","UNI","ARB")]
+                  ("ARB","AVAX","BNB","LINK","POL","UNI")]
     queries=[]
     class Cursor:
         def __enter__(self):return self
         def __exit__(self,*args):return False
         def execute(self,sql,params):
-            self.size,self.offset=params
+            self.did,self.asset,self.size=params
             queries.append((sql,params))
-        def fetchall(self):return all_sessions[self.offset:self.offset+self.size]
+        def fetchall(self):return [r for r in all_sessions
+            if (r["privy_did"],r["asset"])>(self.did,self.asset)][:self.size]
     class Connection:
         def __enter__(self):return self
         def __exit__(self,*args):return False
         def cursor(self,**kw):return Cursor()
     monkeypatch.setattr(worker,"evm_auto_worker_enabled",lambda:True)
-    monkeypatch.setattr(worker,"_EVM_SESSION_PAGE_OFFSET",0)
+    monkeypatch.setattr(worker,"_EVM_SESSION_PAGE_AFTER",("",""))
     monkeypatch.setattr(worker,"_db_url",lambda:"postgres://test")
     monkeypatch.setattr(worker,"_ensure_schema",lambda _:None)
     monkeypatch.setattr(worker.psycopg,"connect",lambda *args,**kwargs:Connection())
@@ -455,10 +496,11 @@ def test_shared_live_session_scan_rotates_across_all_six_evm_assets(monkeypatch)
     assert pages==[all_sessions[:2],all_sessions[2:4],all_sessions[4:6],
                    all_sessions[:2]]
     assert [args for sql,args in queries]==[
-        (2,0),(2,2),(2,4),(2,6),(2,0)]
+        ("","",2),(DID,"AVAX",2),(DID,"LINK",2),(DID,"UNI",2),("","",2)]
     assert all("g.status='GRANT_VERIFIED'" in sql for sql,args in queries)
     assert all("p.revision=s.budget_revision" in sql for sql,args in queries)
-    assert all("LIMIT %s OFFSET %s" in sql for sql,args in queries)
+    assert all("(s.privy_did,s.asset)>(%s,%s)" in sql for sql,args in queries)
+    assert all("OFFSET" not in sql for sql,args in queries)
 
 
 

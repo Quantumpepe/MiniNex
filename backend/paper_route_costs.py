@@ -14,7 +14,9 @@ from threading import Lock
 from .auto_engine import PaperCosts
 from .ethereum_settlement_status import _rpc_url
 from .shared_evm_swap_receipts import _receipt_rpc
-from .shared_evm_policy_reference_rates import fetch_evm_policy_reference_rates,_price
+from .shared_evm_policy_reference_rates import _price
+from .coingecko_reference import spot_references
+from .alternative_usd_reference import fetch_verified_references
 from .realized_net_accounting import NATIVE_GAS
 
 LOG=logging.getLogger("mininex.paper_route_costs")
@@ -75,7 +77,9 @@ async def refresh_paper_costs(client):
             return
         _LAST_ATTEMPT=now
     try:
-        prices=await fetch_evm_policy_reference_rates("ETH","USDC")
+        # Gas models need the native gas token only. An unavailable stablecoin
+        # must not discard otherwise fresh per-chain PAPER estimates.
+        prices=await fetch_verified_references(spot_references, tuple(set(NATIVE_GAS.values())), client)
         async def gas(chain):
             try:
                 url=_rpc_url(chain)
