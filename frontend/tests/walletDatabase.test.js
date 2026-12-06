@@ -49,7 +49,7 @@ test('legacy route preview stays read-only without describing LIVE sessions',()=
   assert.match(wallet,/capabilities\.automated_signing_enabled===false/);
   assert.match(wallet,/capabilities\.routes\?\.BTC\?\.ready===false/);
   assert.match(wallet,/capabilities\.routes\?\.ETH\?\.ready===false/);
-  assert.match(langs,/LIVE benötigt eine geprüfte Besitzerfreigabe/);
+  assert.match(langs,/Automatischer LIVE-Handel benötigt eine geprüfte Besitzerfreigabe/);
 });
 
 test('BTC and ETH preferences are loaded and saved independently, not signing authority',()=>{
