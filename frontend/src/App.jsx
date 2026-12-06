@@ -1,4 +1,5 @@
 import {startPolling} from './polling.js';
+import {readMarketHistory,mergeMarketHistory,saveMarketHistory} from './marketHistoryCache.js';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {App as CapacitorApp} from '@capacitor/app';
 import {Capacitor} from '@capacitor/core';
@@ -147,7 +148,8 @@ function PriceChart({history,asset,period,market,trades,t,lang}) {
 function useMiniNexData(asset, refreshNonce, paperVisible, historyVisible) {
   const [market,setMarket]=useState(null);
   const [paper,setPaper]=useState(null);
-  const [history,setHistory]=useState([]);
+  const [historyState,setHistoryState]=useState(()=>({asset,points:readMarketHistory(asset)}));
+  const history=historyState.asset===asset?historyState.points:readMarketHistory(asset);
   const [connected,setConnected]=useState(false);
   const [paperError,setPaperError]=useState(false);
   const [syncedAt,setSyncedAt]=useState(0);
@@ -198,18 +200,21 @@ function useMiniNexData(asset, refreshNonce, paperVisible, historyVisible) {
 
   useEffect(()=>{
     let live=true;
-    setHistory([]);
+    setHistoryState(previous=>previous.asset===asset?previous:{asset,points:readMarketHistory(asset)});
     if(!historyVisible)return;
     const sync=async signal=>{
       try{
         const h=await getJson(`/api/market/history/${asset}?limit=3600`,signal);
         if(!live||signal.aborted) return;
-        setHistory(Array.isArray(h?.points)?h.points:[]);
+        if(h?.asset!==asset||h.currency!=='USDT'||!Array.isArray(h.points))return;
+        setHistoryState(previous=>({asset,points:mergeMarketHistory(
+          previous.asset===asset?previous.points:readMarketHistory(asset),h.points)}));
       } catch { /* missing history is not a crash */ }
     };
     const stop=startPolling(sync,12000);
     return()=>{live=false;stop();};
   },[asset,refreshNonce,historyVisible]);
+  useEffect(()=>{saveMarketHistory(historyState.asset,historyState.points);},[historyState]);
   return {market,paper,history,connected,paperError,syncedAt};
 }
 
@@ -226,14 +231,16 @@ function usePaperPortfolioHome(paperVisible,refreshNonce,scope,homeVisible){
     let active=true;
     const cached=paperVisible&&homeVisible&&ready&&authenticated&&did
       ?readObservedPaperEquity(did,scope):[];
-    setState({summary:null,samples:cached,status:'idle',scope,did});
+    setState(previous=>previous.scope===scope&&previous.did===did?previous:
+      {summary:null,samples:cached,status:'idle',scope,did});
     if(!paperVisible||!homeVisible||!ready||!authenticated||!did)
       return()=>{active=false;};
     if(scope!=='ALL'&&!HOME_PAPER_PORTFOLIO_COINS.includes(scope)){
       setState({summary:null,samples:[],status:'ready',scope,did});
       return()=>{active=false;};
     }
-    setState({summary:null,samples:cached,status:'loading',scope,did});
+    setState(previous=>previous.scope===scope&&previous.did===did
+      ?{...previous,status:'loading'}:{summary:null,samples:cached,status:'loading',scope,did});
     const sync=async signal=>{
       try{
         const token=await paperTokenRef.current();

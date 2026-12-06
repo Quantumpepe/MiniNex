@@ -56,7 +56,10 @@ export function mergeLiveEquity(local,remote,now=Date.now()){
   if(!Array.isArray(remote)||!Array.isArray(local))return local;
   const byBucket=new Map();
   for(const p of [...local,...remote]){
-    if(valid(p,now))byBucket.set(Math.floor(p.at/BUCKET),p);
+    if(!valid(p,now))continue;
+    const bucket=Math.floor(p.at/BUCKET),existing=byBucket.get(bucket);
+    // A delayed server reply must not replace a newer local observation.
+    if(!existing||p.at>existing.at)byBucket.set(bucket,p);
   }
   return retain([...byBucket.values()].sort((a,b)=>a.at-b.at),now);
 }

@@ -43,7 +43,7 @@ function MarketChart({history,period,valid,t,asset}) {
 
 function PaperPortfolioCard({t,lang,summary,samples,authenticated,goTo,scope,status,paperMode=true,realizedReturn=null}) {
   const chart=useMemo(()=>paperMode
-    ?paperSparkline(samples,{recentMs:15*60*1000,allowSingle:true})
+    ?paperSparkline(samples,{allowSingle:true})
     :livePortfolioSparkline(samples),[samples,paperMode]);
   const positive=summary?.pnl!=null&&summary.pnl>=0;
   // PAPER color is based on TOTAL cumulative PnL, not the first/last
