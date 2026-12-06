@@ -159,7 +159,17 @@ def finish_fee(did,asset,family,key,digest,tx_hash):
                 ("SUBMITTED" if tx_hash else "RECONCILIATION_REQUIRED",tx_hash,did,asset,family,key,digest))
             if not cur.fetchone():raise ValueError("Original fee send journal changed")
 
+from .live_owner_coordination import coordinate_owner
+
+
 async def submit_net_fee_once(client,obligation):
+    if not net_fee_worker_enabled():
+        return None
+    return await _submit_net_fee_coordinated(client,obligation)
+
+
+@coordinate_owner
+async def _submit_net_fee_coordinated(client,obligation):
     if not net_fee_worker_enabled():
         return None
     did=_safe_did(obligation["privy_did"]);asset=obligation["asset"]

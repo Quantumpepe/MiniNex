@@ -74,7 +74,7 @@ def test_failed_owner_privy_send_does_not_retry_original(monkeypatch):
 def test_live_worker_confirms_original_fee_receipts_before_new_fee_sends():
     import inspect
     from backend.shared_evm_live_worker import SharedEvmLiveWorker
-    source=inspect.getsource(SharedEvmLiveWorker._run)
+    source=inspect.getsource(SharedEvmLiveWorker._run_reconciliation)
     assert source.index("reconcile_auto_fee_receipts_once()") < source.index(
         "run_owner_approved_auto_fee_batch(client=client)")
 

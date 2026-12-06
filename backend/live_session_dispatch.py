@@ -1,0 +1,84 @@
+"""Bound active wallet work without imposing session/trade limits.
+
+At most one pending row per owner/asset; fresh scans replace queued settings.
+Slow wallets retain their own task while free slots immediately serve others.
+No order retry, signal dedup state or financial state is stored here.
+"""
+import asyncio
+from collections import OrderedDict
+import logging
+
+LOG = logging.getLogger("mininex.live_dispatch")
+
+
+class LiveSessionDispatch:
+    def __init__(self, execute, enabled, *, slots=8):
+        if type(slots) is not int or slots < 1:
+            raise ValueError("Positive worker concurrency required")
+        self.execute = execute
+        self.enabled = enabled
+        self.slots = slots
+        self.pending = OrderedDict()
+        self.tasks = {}
+        self.closed = False
+
+    def submit(self, rows):
+        if self.closed:
+            raise RuntimeError("Worker dispatcher stopped")
+        for row in rows:
+            if (type(row) is not dict or type(row.get("privy_did")) is not str
+                    or type(row.get("asset")) is not str):
+                continue
+            self.pending[(row["privy_did"], row["asset"])] = dict(row)
+        self._pump()
+
+    def discard_missing(self, seen):
+        for key in list(self.pending):
+            if key not in seen:
+                self.pending.pop(key, None)
+
+    def _pump(self):
+        if self.closed or not self.enabled():
+            return
+        for did, _ in self.pending:
+            if len(self.tasks) >= self.slots:
+                break
+            if did not in self.tasks:
+                task = asyncio.create_task(self._wallet(did), name="mininex-live-owner")
+                self.tasks[did] = task
+                task.add_done_callback(lambda done, owner=did: self._finished(owner, done))
+
+    def _finished(self, did, task):
+        self.tasks.pop(did, None)
+        if not task.cancelled():
+            error = task.exception()
+            if error is not None:
+                LOG.error("LIVE wallet task failed", exc_info=error)
+        self._pump()
+
+    async def _wallet(self, did):
+        # Process the current wallet page once, then release the slot fairly.
+        # A new scan can replace pending rows while another session awaits RPC.
+        keys = [key for key in self.pending if key[0] == did]
+        for key in keys:
+            if not self.enabled():
+                return
+            row = self.pending.pop(key, None)
+            if row is None:
+                continue
+            try:
+                await self.execute(row)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.exception("LIVE session deferred; original journal remains authoritative")
+
+    async def stop(self):
+        self.closed = True
+        self.pending.clear()
+        tasks = list(self.tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.tasks.clear()

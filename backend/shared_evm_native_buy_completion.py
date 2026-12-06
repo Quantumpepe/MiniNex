@@ -235,6 +235,10 @@ def _persist_native_result(**kwargs)->str:
             return _persist_native_result_locked(cur,**kwargs)
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def submit_internal_native_evm_buy_completion(
     *,did:str,asset:str,intent_key:str,client:httpx.AsyncClient,
     central:bool=False,

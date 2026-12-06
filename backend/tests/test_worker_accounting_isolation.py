@@ -26,20 +26,21 @@ def test_slow_accounting_cannot_block_signals_and_stop_cancels_all_tasks(monkeyp
         monkeypatch.setattr(worker.asyncio, "sleep", fast_sleep)
         monkeypatch.setattr(worker, "evm_auto_worker_enabled", lambda: True)
         monkeypatch.setattr(worker, "_persist_evm_worker_heartbeat", lambda: None)
-        monkeypatch.setattr(worker, "owner_started_evm_sessions", lambda: [])
+        monkeypatch.setattr(worker, "owner_started_evm_sessions", lambda *a,**kw:
+                            [{"privy_did":"did:privy:test","asset":"LINK"}])
         for name in ("reconcile_original_router_approvals_once",
                      "reconcile_submitted_evm_swaps_once", "reconcile_native_buy_cycle_once",
                      "reconcile_native_sell_once", "reconcile_auto_fee_receipts_once",
                      "run_owner_approved_auto_fee_batch"):
             monkeypatch.setattr(worker, name, idle)
         monkeypatch.setattr(worker, "reconcile_verified_erc20_fees_once", capture)
-        monkeypatch.setattr(worker, "run_owner_evm_live_batch", batch)
+        monkeypatch.setattr(worker, "execute_owner_evm_live_tick", batch)
         monkeypatch.setattr(worker.SharedEvmLiveWorker, "_run_bridge_receipts", unrelated)
         monkeypatch.setattr(worker.SharedEvmLiveWorker, "_run_net_accounting", unrelated)
         instance = worker.SharedEvmLiveWorker(object())
         await instance.start()
         tasks = (instance._task, instance._bridge_task, instance._net_accounting_task,
-                 instance._token_accounting_task)
+                 instance._reconciliation_task, instance._token_accounting_task)
         try:
             await instance.start()
             assert instance._token_accounting_task is tasks[-1]

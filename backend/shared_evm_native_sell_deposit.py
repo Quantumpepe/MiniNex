@@ -354,6 +354,10 @@ def _save_native_sell_result(**kwargs):
             return _save_native_sell_result_locked(cur,**kwargs)
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def submit_internal_native_evm_sell_deposit(
     *,did:str,asset:str,strategy_run_id:str,signal_event_id:str,
     budget_revision:int,native_amount_wei:int,client:httpx.AsyncClient,

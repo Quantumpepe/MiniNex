@@ -49,6 +49,10 @@ def automatic_fee_transfer_worker_enabled()->bool:
     return False
 
 
+from .live_owner_coordination import coordinate_owner
+
+
+@coordinate_owner
 async def submit_original_owner_auto_fee_once(
     *,did:str,asset:str,execution_id:str,client:httpx.AsyncClient,
 )->dict:

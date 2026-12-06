@@ -30,6 +30,52 @@ REQUIRED=(
 )
 
 
+@pytest.mark.skipif(not os.getenv("MININEX_TEST_POSTGRES_DSN",""),reason="Only ephemeral CI PostgreSQL may run")
+def test_real_session_cursor_survives_deletion_and_updated_at_changes(monkeypatch):
+    from backend import shared_evm_live_worker as worker
+    prefix="did:privy:zz_cursor_"+uuid.uuid4().hex
+    owners=[prefix+str(i) for i in range(4)]
+    wallet="0x"+"ab"*20
+    with psycopg.connect(os.environ["MININEX_TEST_POSTGRES_DSN"],connect_timeout=6) as conn:
+        with conn.cursor() as cur:
+            for sql in SCHEMA:
+                cur.execute(sql)
+            for did in owners:
+                cur.execute("INSERT INTO mininex_accounts(privy_did) VALUES (%s)",(did,))
+                cur.execute("""INSERT INTO mininex_extra_coin_preferences
+                    (privy_did,asset,budget_usd,mode,stable,horizon,revision)
+                    VALUES (%s,'LINK',100,'AUTO','USDC','15m',1)""",(did,))
+                cur.execute("""INSERT INTO mininex_live_evm_auto_sessions
+                    (privy_did,asset,chain_id,stable,wallet_address,budget_revision,status,started_by_owner_at)
+                    VALUES (%s,'LINK',1,'USDC',%s,1,'ACTIVE',now())""",(did,wallet))
+                cur.execute("""INSERT INTO mininex_live_evm_owner_permissions
+                    (privy_did,asset,chain_id,stable,wallet_id,wallet_address,owner_id,signer_id,
+                     policy_sha256,remote_policy_sha256,consent_sha256,consent_verified_at,
+                     policy_id,grant_verified_at,budget_revision,expires_at,status)
+                    VALUES (%s,'LINK',1,'USDC','wallet_test',%s,'owner_test','signer_test',%s,%s,%s,
+                            now(),'policy_test',now(),1,now()+interval '1 day','GRANT_VERIFIED')""",
+                            (did,wallet,"a"*64,"a"*64,"b"*64))
+            class Connection:
+                def __enter__(self): return self
+                def __exit__(self,*args): return False
+                def cursor(self,**kwargs): return conn.cursor(**kwargs)
+            monkeypatch.setattr(worker,"_ensure_schema",lambda _:None)
+            monkeypatch.setattr(worker,"_db_url",lambda:"ephemeral-test-only")
+            monkeypatch.setattr(worker,"evm_auto_worker_enabled",lambda:True)
+            monkeypatch.setattr(worker.psycopg,"connect",lambda *a,**kw:Connection())
+            first=worker.owner_started_evm_sessions(2,after=(prefix,""),wrap=False)
+            assert [r["privy_did"] for r in first]==owners[:2]
+            cur.execute("DELETE FROM mininex_live_evm_auto_sessions WHERE privy_did=%s",(owners[0],))
+            cur.execute("UPDATE mininex_live_evm_auto_sessions SET updated_at=now()+interval '2 days' WHERE privy_did=%s",(owners[2],))
+            second=worker.owner_started_evm_sessions(2,after=(owners[1],"LINK"),wrap=False)
+            assert [r["privy_did"] for r in second]==owners[2:]
+            cur.execute("UPDATE mininex_live_evm_auto_sessions SET status='STOPPED' WHERE privy_did=%s",(owners[3],))
+            remaining=worker.owner_started_evm_sessions(2,after=(owners[1],"LINK"),wrap=False)
+            assert not any(r["privy_did"]==owners[3] for r in remaining)
+        # No persistent fixtures or production database access.
+        conn.rollback()
+
+
 def _ci_dsn():
     return os.getenv("MININEX_TEST_POSTGRES_DSN","").strip()
 
