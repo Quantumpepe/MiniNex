@@ -51,7 +51,7 @@ def test_exact_networks_contracts_decimals_and_read_only_calls(rpc):
     assert {k:v.lower() for k,v in m._ETH_TOKENS.items()} == {
         'LINK':'0x514910771af9ca656af840dff83e8264ecf986ca',
         'QNT':'0x4a220e6096b25eadb88358cb44068a3248254675',
-        'UNI':'0x1f9840a85d5af5bf1d1762f925bddadc4201f984'}
+        'UNI':'0x1f9840a85d5af5bf1d1762f925bdaddc4201f984'}
     assert result['asset_order'] == ['BNB','POL','AVAX','LINK','QNT','UNI','ARB']
     assert result['real_trading_enabled'] is result['execution_available'] is False
     assert result['wallet_funds_used_for_paper'] is False

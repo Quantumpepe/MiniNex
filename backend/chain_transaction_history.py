@@ -43,7 +43,7 @@ _TOKEN_REGISTRY = {
         "0xdac17f958d2ee523a2206206994597c13d831ec7": ("USDT", 6),
         "0x514910771af9ca656af840dff83e8264ecf986ca": ("LINK", 18),
         "0x4a220e6096b25eadb88358cb44068a3248254675": ("QNT", 18),
-        "0x1f9840a85d5af5bf1d1762f925bddadc4201f984": ("UNI", 18),
+        "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984": ("UNI", 18),
     },
     "POL": {
         "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270": ("WPOL", 18),

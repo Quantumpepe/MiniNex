@@ -51,3 +51,11 @@ test('verified funded wallet displays quantities and full valuation',()=>{
   assert.equal(walletValueDisplay(summary,'ready').value,27);
   assert.deepEqual(summary.holdings.map(h=>[h.asset,h.balance]),[['USDC','25'],['POL','10']]);
 });
+
+test('missing market price preserves verified quantity without inventing a value',()=>{
+  const sources=emptySources();sources.core.balances.ETH.balance='1.2345';
+  const summary=summarizeVerifiedWalletPortfolio(sources,{},Date.now());
+  assert.deepEqual(summary.holdings,[{asset:'ETH',balance:'1.2345',value:null}]);
+  assert.equal(summary.incomplete,true);
+  assert.equal(walletValueDisplay(summary,'ready').value,null);
+});

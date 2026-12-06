@@ -46,9 +46,9 @@ export function summarizeVerifiedWalletPortfolio(sources,markets,syncedAt,now=Da
     if(!Number.isFinite(quantity)||quantity<0){incomplete=true;coverage.push(asset+':unknown');return;}
     const parts=entry.coverage||'full';
     if(quantity===0){coverage.push(asset+':'+parts);return;}
-    if(price===null){incomplete=true;positiveUnpriced++;coverage.push(asset+':unpriced');return;}
+    if(price===null){incomplete=true;positiveUnpriced++;holdings.push({asset,balance:entry.balance,value:null});coverage.push(asset+':unpriced');return;}
     const value=quantity*price;
-    if(!Number.isFinite(value)||value<0){incomplete=true;positiveUnpriced++;coverage.push(asset+':unpriced');return;}
+    if(!Number.isFinite(value)||value<0){incomplete=true;positiveUnpriced++;holdings.push({asset,balance:entry.balance,value:null});coverage.push(asset+':unpriced');return;}
     coverage.push(asset+':'+parts);
     amountUSD+=value;
     priced++;
