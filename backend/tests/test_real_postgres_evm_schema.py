@@ -31,6 +31,37 @@ REQUIRED=(
 
 
 @pytest.mark.skipif(not os.getenv("MININEX_TEST_POSTGRES_DSN",""),reason="Only ephemeral CI PostgreSQL may run")
+def test_live_home_history_recovers_failed_source_on_shared_connection(monkeypatch):
+    from backend import live_home_history as home
+    with psycopg.connect(os.environ["MININEX_TEST_POSTGRES_DSN"],connect_timeout=6) as conn:
+        with conn.cursor() as cur:
+            for sql in SCHEMA:
+                cur.execute(sql)
+        class Connection:
+            def __enter__(self): return self
+            def __exit__(self,*args): return False
+            def cursor(self,**kwargs): return conn.cursor(**kwargs)
+            def transaction(self): return conn.transaction()
+        monkeypatch.setattr(home,"_db_url",lambda:"ephemeral-only")
+        monkeypatch.setattr(home,"_ensure_schema",lambda _:None)
+        monkeypatch.setattr(home.psycopg,"connect",lambda *a,**kw:Connection())
+        original=home.get_owner_evm_fill_history
+        def evm(did,**kwargs):
+            if kwargs["asset"]=="BTC":
+                conn.execute("SELECT 1/0")
+            return original(did,**kwargs)
+        monkeypatch.setattr(home,"get_owner_evm_fill_history",evm)
+        report=home.read_live_home_history("did:privy:home_"+uuid.uuid4().hex)
+        assert report["status"]=="partial"
+        assert len(report["sources"])==16
+        assert sum(s["status"]=="ready" for s in report["sources"])==15
+        assert report["sources"][0]["report"] is None
+        assert report["sources"][1]["report"]["orders"]==[]
+        assert conn.execute("SELECT 1").fetchone()==(1,)
+        conn.rollback()
+
+
+@pytest.mark.skipif(not os.getenv("MININEX_TEST_POSTGRES_DSN",""),reason="Only ephemeral CI PostgreSQL may run")
 def test_real_session_cursor_survives_deletion_and_updated_at_changes(monkeypatch):
     from backend import shared_evm_live_worker as worker
     prefix="did:privy:zz_cursor_"+uuid.uuid4().hex

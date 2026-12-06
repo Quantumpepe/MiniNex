@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
 import {App as CapacitorApp} from '@capacitor/app';
 import {Capacitor} from '@capacitor/core';
@@ -46,8 +47,8 @@ const NAV = [
 const WINDOW = {m15:900, h1:3600};
 const FRESH_MS = 20000;
 
-async function getJson(path) {
-  const response = await fetch(`${API_BASE}${path}`, {headers:{Accept:'application/json'}, cache:'no-store'});
+async function getJson(path, signal) {
+  const response = await fetch(`${API_BASE}${path}`, {headers:{Accept:'application/json'}, cache:'no-store', signal});
   if (!response.ok) throw new Error(`API ${response.status}: ${path}`);
   return response.json();
 }
@@ -143,7 +144,7 @@ function PriceChart({history,asset,period,market,trades,t,lang}) {
   </div>;
 }
 
-function useMiniNexData(asset, refreshNonce, paperVisible) {
+function useMiniNexData(asset, refreshNonce, paperVisible, historyVisible) {
   const [market,setMarket]=useState(null);
   const [paper,setPaper]=useState(null);
   const [history,setHistory]=useState([]);
@@ -155,15 +156,17 @@ function useMiniNexData(asset, refreshNonce, paperVisible) {
   activeRef.current=asset;
 
   useEffect(()=>{
-    let live=true,ws=null,retryTimer=null,retries=0;
-    const syncMarket=async()=>{
-      try{const data=await getJson('/api/market/prices');if(live){setMarket(data);setSyncedAt(Date.now());}}catch{ /* WS / next poll will retry */ }
+    let live=true,ws=null,retryTimer=null,retries=0,lastStreamAt=0;
+    const syncMarket=async signal=>{
+      if(Date.now()-lastStreamAt<12000)return;
+      const streamAtStart=lastStreamAt;
+      try{const data=await getJson('/api/market/prices',signal);if(live&&!signal.aborted&&lastStreamAt===streamAtStart){setMarket(data);setSyncedAt(Date.now());}}catch{ /* WS / next poll will retry */ }
     };
-    const syncPaper=async()=>{
+    const syncPaper=async signal=>{
       if(!paperVisible){if(live){setPaper(null);setPaperError(false);}return;}
       try{
-        const data=ensurePaperOnly(await getJson('/api/paper/status'));
-        if(live){setPaper(data);setPaperError(false);}
+        const data=ensurePaperOnly(await getJson('/api/paper/status',signal));
+        if(live&&!signal.aborted){setPaper(data);setPaperError(false);}
       }catch{
         if(live){setPaper(null);setPaperError(true);}
       }
@@ -176,7 +179,7 @@ function useMiniNexData(asset, refreshNonce, paperVisible) {
         ws.onopen=()=>{if(live){setConnected(true);retries=0;}};
         ws.onmessage=event=>{
           try {const data=JSON.parse(event.data);
-            if(live&&data?.markets?.BTC&&data?.markets?.ETH){setMarket(data);setSyncedAt(Date.now());}
+            if(live&&data?.markets?.BTC&&data?.markets?.ETH){lastStreamAt=Date.now();setMarket(data);setSyncedAt(Date.now());}
           }catch { /* ignore invalid feed packets */ }
         };
         ws.onclose=()=>{
@@ -188,30 +191,31 @@ function useMiniNexData(asset, refreshNonce, paperVisible) {
         ws.onerror=()=>{try{ws?.close();}catch{ /* connection is already closed */ }};
       }catch{setConnected(false);retryTimer=window.setTimeout(openStream,5000);}
     };
-    syncMarket();syncPaper();openStream();
-    const marketPoll=window.setInterval(()=>{if(!document.hidden)syncMarket();},12000);
-    const paperPoll=window.setInterval(()=>{if(!document.hidden)syncPaper();},5000);
-    return ()=>{live=false;window.clearInterval(marketPoll);window.clearInterval(paperPoll);window.clearTimeout(retryTimer);try{ws?.close();}catch{ /* done */ }};
+    openStream();
+    const stopMarket=startPolling(syncMarket,12000);
+    const stopPaper=startPolling(syncPaper,5000);
+    return ()=>{live=false;stopMarket();stopPaper();window.clearTimeout(retryTimer);try{ws?.close();}catch{ /* done */ }};
   },[refreshNonce,paperVisible]);
 
   useEffect(()=>{
     let live=true;
     setHistory([]);setTrades([]);
-    const sync=async()=>{
+    if(!historyVisible)return;
+    const sync=async signal=>{
       try{
         const hasPaper=paperVisible&&coinBySymbol(asset)?.paperSettingsReady;
         const [h,r]=await Promise.all([
-          getJson(`/api/market/history/${asset}?limit=3600`),
-          hasPaper?getJson(`/api/paper/trades/${asset}?limit=50`):Promise.resolve(null),
+          getJson(`/api/market/history/${asset}?limit=3600`,signal),
+          hasPaper?getJson(`/api/paper/trades/${asset}?limit=50`,signal):Promise.resolve(null),
         ]);
-        if(!live) return;
+        if(!live||signal.aborted) return;
         setHistory(Array.isArray(h?.points)?h.points:[]);
         if(hasPaper&&r?.mode==='PAPER_AUTO_DEMO'&&r.real_trading_enabled===false) setTrades(Array.isArray(r?.trades)?r.trades:[]);
       } catch { /* missing history is not a crash */ }
     };
-    sync();const interval=window.setInterval(()=>{if(!document.hidden)sync();},12000);
-    return()=>{live=false;window.clearInterval(interval);};
-  },[asset,refreshNonce,paperVisible]);
+    const stop=startPolling(sync,12000);
+    return()=>{live=false;stop();};
+  },[asset,refreshNonce,paperVisible,historyVisible]);
   return {market,paper,history,trades,connected,paperError,syncedAt};
 }
 
@@ -420,7 +424,7 @@ export default function App() {
   // User can toggle the simulation display. Default is off.
   const [paperVisible,setPaperVisible]=useState(false);
   const toggleSimulation=()=>setPaperVisible(v=>!v);
-  const {market,paper,history,connected,paperError,syncedAt}=useMiniNexData(asset,refreshNonce,paperVisible);
+  const {market,paper,history,connected,paperError,syncedAt}=useMiniNexData(asset,refreshNonce,paperVisible,page==='overview');
   const homePaperScope=showAllPaperHistory?'ALL':asset;
   const homePaperTrades=useAllPaperHomeTrades(paperVisible,page==='overview',refreshNonce,homePaperScope);
   const homeLiveTrades=useLiveHomeTrades(!paperVisible,page==='overview',refreshNonce,asset,showAllPaperHistory);

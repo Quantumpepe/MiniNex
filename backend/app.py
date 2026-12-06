@@ -1512,6 +1512,15 @@ def owner_evm_order_status(
                  "X-Content-Type-Options":"nosniff"})
 
 
+@app.get("/api/live/home-history")
+def owner_live_home_history(scope: str = "ALL",
+                           authorization: str | None = Header(default=None)):
+    from .live_home_history import read_live_home_history
+    did=verify_privy_bearer(authorization)["user_id"]
+    return JSONResponse(read_live_home_history(did,scope), headers={
+        "Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
+
+
 @app.get("/api/live/evm/verified-fills/{asset}")
 def owner_finalized_evm_fills(
     asset: Literal["ETH","BNB","POL","AVAX","LINK","QNT","UNI","ARB","BTC","XRP","SOL","TRX"],
