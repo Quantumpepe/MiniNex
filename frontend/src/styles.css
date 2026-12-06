@@ -1080,3 +1080,17 @@
 .display-currency-options button.chosen{border-color:#65e5bf;background:#19483e;color:#65e5bf}
 
 .compact-wallet-chart-empty{display:block;text-align:center;font-size:10px;line-height:1.3;color:#8eb4b4;padding:8px 2px}
+
+/* Bounded recipient picker: full addresses stay in the recipient input. */
+.mininex-recipient-picker{display:grid;gap:5px;min-width:0}
+.mininex-recipient-caption{color:#b9dcd2;font-size:12px}
+.mininex-recipient-trigger{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;box-sizing:border-box;min-height:43px;padding:9px;border:1px solid #387067;border-radius:9px;background:#0b222c;color:#f1fff9;font:inherit;font-size:14px;text-align:left;cursor:pointer;list-style:none}
+.mininex-recipient-trigger::-webkit-details-marker{display:none}
+.mininex-recipient-trigger:disabled{opacity:.6;cursor:default}
+.mininex-recipient-menu{margin-top:5px;padding:5px;background:#0b222c;border:1px solid #387067;border-radius:9px;min-width:0}
+.mininex-recipient-options{max-height:220px;overflow-y:auto;overscroll-behavior:contain}
+.mininex-recipient-option{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px;border:0;border-bottom:1px solid #28484b;background:transparent;color:#f1fff9;text-align:left;cursor:pointer;font:inherit;font-size:13px}
+.mininex-recipient-option>span{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mininex-recipient-option>small{flex:none;color:#a9c9c2;font-size:11px}
+.mininex-recipient-option:hover,.mininex-recipient-option:focus-visible{background:#16403e}
+.mininex-recipient-trigger:focus-visible{outline:2px solid #70edc1;outline-offset:2px}
