@@ -30,6 +30,13 @@ Requests are concurrent, GET-only, redirect-disabled and bounded to 15 seconds.
 Failures return a failed report and nonzero exit code, not implicit readiness.
 The checker never grants release approval or claims physical/on-chain proof.
 
+The first GitHub backend run exposed a cold-boot telemetry bug inherited from
+package 8: a zero monotonic timestamp suppressed the first log on hosts younger
+than 60 seconds. An explicit unset timestamp now emits the first observation,
+then preserves the 60-second limit. A deterministic 3-second-uptime regression
+checks the first event, duplicate event, 59.99-second and 60-second boundaries.
+No provider call rate, billing count or trading behavior changed.
+
 From the repository root, with the reviewed expectations:
 
 ```text

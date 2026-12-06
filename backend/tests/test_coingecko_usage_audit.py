@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -64,7 +65,9 @@ def test_no_paid_key_makes_no_request():
 def test_telemetry_emits_without_enabling_global_info_or_exposing_secrets(monkeypatch):
     stream=io.StringIO();handler=logging.StreamHandler(stream)
     monkeypatch.setattr(usage.LOG,"handlers",[handler])
-    monkeypatch.setattr(usage,"_last_log",0)
+    monkeypatch.setattr(usage,"_last_log",None)
+    monkeypatch.setattr(usage,"time",SimpleNamespace(monotonic=lambda:3.0))
+    monkeypatch.setattr(usage,"_started",1.0)
     root=logging.getLogger();previous=root.level
     root.setLevel(logging.WARNING)
     async def check():
@@ -76,3 +79,19 @@ def test_telemetry_emits_without_enabling_global_info_or_exposing_secrets(monkey
     output=stream.getvalue()
     assert "spot.http_429" in output and "uptime_seconds" in output and "process" in output
     assert "secret" not in output and "private-key" not in output
+
+
+def test_cold_boot_first_log_and_sixty_second_spacing(monkeypatch):
+    stream=io.StringIO();handler=logging.StreamHandler(stream)
+    monkeypatch.setattr(usage.LOG,"handlers",[handler])
+    monkeypatch.setattr(usage,"_last_log",None)
+    monkeypatch.setattr(usage,"_started",1.0)
+    now=[3.0]
+    monkeypatch.setattr(usage,"time",SimpleNamespace(monotonic=lambda:now[0]))
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(200))) as client:
+            for at,expected in [(3.0,1),(3.0,1),(62.99,1),(63.0,2)]:
+                now[0]=at
+                await usage.tracked_get(client,"https://example.invalid",category="spot")
+                assert len(stream.getvalue().splitlines())==expected
+    asyncio.run(check())

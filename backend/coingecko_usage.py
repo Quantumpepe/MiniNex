@@ -17,7 +17,7 @@ if not LOG.handlers:
 LOG.setLevel(logging.INFO)
 LOG.propagate = False
 _counts = Counter()
-_last_log = 0.0
+_last_log = None
 _started = time.monotonic()
 _process = uuid4().hex[:12]
 
@@ -39,8 +39,9 @@ async def tracked_get(client, endpoint, *, category, **kwargs):
         _counts[category+".transport_errors"] += 1
         raise
     finally:
-        if time.monotonic()-_last_log >= 60:
-            _last_log = time.monotonic()
+        now = time.monotonic()
+        if _last_log is None or now-_last_log >= 60:
+            _last_log = now
             LOG.info("CoinGecko process request counters (not billed credits): %s",
-                     json.dumps({"process":_process,"uptime_seconds":int(time.monotonic()-_started),
+                     json.dumps({"process":_process,"uptime_seconds":int(now-_started),
                                  "counts":snapshot()},sort_keys=True))
