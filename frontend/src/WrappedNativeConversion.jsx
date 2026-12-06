@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useWallets} from '@privy-io/react-auth';
+import {walletProviderOnChain} from './walletProviderOnChain.js';
 import {API_BASE} from './data.js';
 import {WRAPPED_EVM_ASSETS} from './multicoinBalanceValidation.js';
 import {notifyConfirmedWalletTransfer} from './walletBalanceRefresh.js';
@@ -34,12 +35,7 @@ export default function WrappedNativeConversion({symbol,amount,userId,expectedAd
   },[enabled,userId,symbol,wallet?.address]);
   async function provider(){
     if(!enabled||!wallet||!userId)throw Error('WRONG_WALLET');
-    let p=await wallet.getEthereumProvider();
-    if(BigInt(await p.request({method:'eth_chainId'}))!==BigInt(spec.chainId)){
-      await wallet.switchChain(spec.chainId);p=await wallet.getEthereumProvider();
-    }
-    if(BigInt(await p.request({method:'eth_chainId'}))!==BigInt(spec.chainId))throw Error('WRONG_NETWORK');
-    return p;
+    return walletProviderOnChain(wallet,spec.chainId,()=>mounted.current);
   }
   async function tradingIsIdle(){
     const token=await getAccessToken();
