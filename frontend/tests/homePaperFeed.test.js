@@ -88,11 +88,11 @@ test('only one private cached-no store API call on visible overview and user res
   assert.match(hook,/validHomePaperFeed\(data,assetScope\)/);
   assert.match(hook,/const did=user\?\.id\|\|null/);
   assert.match(hook,/\[paperVisible,homeVisible,ready,authenticated,did,getAccessToken,refreshNonce,assetScope\]/);
-  assert.match(hook,/new AbortController\(\)/);
-  assert.match(hook,/window\.setInterval\(sync,20000\)/);
+  assert.match(hook,/signal\.aborted/);
+  assert.match(hook,/startPolling\(sync,20000\)/);
   assert.match(hook,/document\.hidden/);
-  assert.match(hook,/controllers\.clear\(\)/);
-  assert.match(hook,/setState\(\{trades:\[\],status:'error',scope:assetScope\}\)/);
+  assert.match(hook,/active=false;stop\(\)/);
+  assert.match(hook,/setState\(\{trades:\[\],status:'error',scope:assetScope,did\}\)/);
   assert.doesNotMatch(hook,/sendTransaction|signTransaction|\/api\/live\/orders|method:'POST'/);
 });
 

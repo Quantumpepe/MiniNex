@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useSigners,useSignMessage} from '@privy-io/react-auth';
 import {API_BASE} from './data.js';
@@ -14,11 +15,13 @@ export default function WrappedSpotOwnerControls({asset,address,userId,enabled,g
   const [session,setSession]=useState(null);
   const generation=useRef(0);
   const busyRef=useRef(false);
+  const mutation=useRef(0);
   const german=lang==='de';
-  const request=async(path,method='GET',body)=>{
+  const request=async(path,method='GET',body,signal)=>{
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw Error('Login required');
-    const response=await fetch(API_BASE+path,{method,cache:'no-store',
+    const response=await fetch(API_BASE+path,{method,cache:'no-store',signal,
       headers:{Authorization:'Bearer '+token,Accept:'application/json',
         ...(body?{'Content-Type':'application/json'}:{})},
       ...(body?{body:JSON.stringify(body)}:{})});
@@ -29,20 +32,23 @@ export default function WrappedSpotOwnerControls({asset,address,userId,enabled,g
     const id=++generation.current;
     setOriginal(null);setSettings(null);setError(false);setSession(null);setBusy(false);
     if(!enabled||!userId||!address)return()=>{generation.current++;};
-    const refresh=async()=>{
+    const refresh=async signal=>{
       if(busyRef.current)return;
+      const version=mutation.current;
       try{
-        const state=await request('/api/live/evm/auto-session/'+asset);
+        const state=await request('/api/live/evm/auto-session/'+asset,'GET',undefined,signal);
         if(!validWrappedLiveSession(state,asset))throw Error('Unverified session');
-        if(id===generation.current&&!busyRef.current)setSession(state);
-      }catch{if(id===generation.current&&!busyRef.current)setError(true);}
+        if(!signal.aborted&&version===mutation.current&&id===generation.current&&!busyRef.current)setSession(state);
+      }catch{if(!document.hidden&&version===mutation.current&&id===generation.current&&!busyRef.current)setError(true);}
     };
-    readWrappedOwnerSettings(asset,request).then(row=>{
-      if(id===generation.current){setOriginal(row);setSettings(row.settings);}
-    }).catch(()=>{if(id===generation.current)setError(true);});
-    void refresh();
-    const timer=setInterval(()=>{if(!document.hidden)void refresh();},20000);
-    return()=>{generation.current++;clearInterval(timer);};
+    const settingsAbort=new AbortController();
+    const settingsTimeout=setTimeout(()=>settingsAbort.abort(),30000);
+    readWrappedOwnerSettings(asset,path=>request(path,'GET',undefined,settingsAbort.signal)).then(row=>{
+      if(!settingsAbort.signal.aborted&&id===generation.current){setOriginal(row);setSettings(row.settings);}
+    }).catch(()=>{if(id===generation.current)setError(true);})
+      .finally(()=>clearTimeout(settingsTimeout));
+    const stop=startPolling(refresh,20000);
+    return()=>{generation.current++;stop();settingsAbort.abort();clearTimeout(settingsTimeout);};
   },[asset,address,userId,enabled,getAccessToken]);
   const change=(key,value)=>{
     setSettings(old=>({...old,[key]:value}));setError(false);
@@ -50,6 +56,7 @@ export default function WrappedSpotOwnerControls({asset,address,userId,enabled,g
   const start=async()=>{
     if(busyRef.current||!enabled||!original||!session||['ACTIVE','EXIT_PENDING'].includes(session.status)||!validWrappedSettings(asset,settings))return;
     const id=generation.current;
+    mutation.current++;
     busyRef.current=true;setBusy(true);setError(false);
     try{
       const result=await startWrappedOwnerTrade({asset,address,settings,original,
@@ -71,6 +78,7 @@ export default function WrappedSpotOwnerControls({asset,address,userId,enabled,g
   const command=async action=>{
     if(busyRef.current||!session||!enabled)return;
     const id=generation.current;
+    mutation.current++;
     busyRef.current=true;setBusy(true);setError(false);
     try{
       await request('/api/live/evm/auto-session/'+asset+'/'+action,'POST');

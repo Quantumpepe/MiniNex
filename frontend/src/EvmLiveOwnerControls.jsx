@@ -1,4 +1,5 @@
-import React,{useEffect,useState} from 'react';
+import {startPolling} from './polling.js';
+import React,{useEffect,useRef,useState} from 'react';
 import {useSigners,useSignMessage} from '@privy-io/react-auth';
 import {
   authorizeCentralEvmWalletCoin,validCentralWalletStatus,
@@ -88,15 +89,18 @@ export default function EvmLiveOwnerControls({
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [offeredFeeScope,setOfferedFeeScope]=useState(null);
+  const mutation=useRef(0);
+  const busyRef=useRef(false);
   const allowed=enabled&&LIVE_EVM_ASSETS.includes(asset)&&
     /^0x[0-9a-fA-F]{40}$/.test(address||'')&&
     typeof getAccessToken==='function';
   const path='/api/live/evm';
-  const request=async(route,method='GET',body)=>{
+  const request=async(route,method='GET',body,signal)=>{
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw Error('Privy sign-in required');
     const resp=await fetch(API_BASE+route,{
-      method,cache:'no-store',
+      method,cache:'no-store',signal,
       headers:{
         Authorization:'Bearer '+token,Accept:'application/json',
         ...(body?{'Content-Type':'application/json'}:{}),
@@ -133,43 +137,53 @@ export default function EvmLiveOwnerControls({
     setBusy(false);setError('');
     setOfferedFeeScope(null);
     if(!allowed)return()=>{active=false;};
-    const poll=async()=>{
+    const read=(route,signal)=>request(route,'GET',undefined,signal);
+    const current=(signal,version)=>active&&!signal.aborted&&
+      !busyRef.current&&version===mutation.current;
+    const stopStatus=startPolling(async signal=>{
+      if(busyRef.current)return;
+      const version=mutation.current;
       try{
-        const [p,s,c]=await Promise.all([
-          request(['QNT','AVAX'].includes(asset)
-        ?path+'/wallet-policy/permission-status/'+asset
-        :path+'/permission-status/'+asset),
-          request(path+'/auto-session/'+asset),
-          request(path+'/wallet-policy/status'),
+        // Wait for every sibling read even after one fails; no next-cycle overlap.
+        const results=await Promise.allSettled([
+          read(['QNT','AVAX'].includes(asset)
+            ?path+'/wallet-policy/permission-status/'+asset
+            :path+'/permission-status/'+asset,signal),
+          read(path+'/auto-session/'+asset,signal),
+          read(path+'/wallet-policy/status',signal),
         ]);
+        if(results.some(r=>r.status==='rejected'))throw Error('Status unavailable');
+        const [p,s,c]=results.map(r=>r.value);
         if(!validEvmTradePermission(p,asset)||!validEvmAutoSession(s,asset)||
-           !validCentralWalletStatus(c))
-          throw Error('Invalid backend trading session state');
-        if(active){setPermission(p);setSession(s);setCentralStatus(c);setError('');}
-        // Read-only history must never delay permission or session status.
-        void request(path+'/order-status/'+asset+'?limit=20')
-          .then(h=>{if(active)setOrders(validEvmOrderHistory(h,asset)?h:null);})
-          .catch(()=>{if(active)setOrders(null);});
-        void request(path+'/verified-fills/'+asset+'?limit=20')
-          .then(h=>{if(active)setFills(validEvmFinalizedFills(h,asset)?h:null);})
-          .catch(()=>{if(active)setFills(null);});
-      }catch{if(active)setError(t.failed);}
-    };
-    void poll();
-    // Passive read-only refresh: the backend heartbeat and genuine
-    // blockchain submissions become visible without extra user clicks.
-    // This never signs, starts, approves, or retries any transaction.
-    const timer=window.setInterval(()=>{void poll();},20000);
-    return()=>{active=false;window.clearInterval(timer);};
-  },[asset,stable,address,userId,allowed]);
+           !validCentralWalletStatus(c))throw Error('Invalid backend trading session state');
+        if(current(signal,version)){
+          setPermission(p);setSession(s);setCentralStatus(c);setError('');
+        }
+      }catch{if(active&&!document.hidden&&!busyRef.current&&version===mutation.current)setError(t.failed);}
+    },20000);
+    // Each optional journal has its own deadline and overlap guard. Neither can
+    // delay owner status or the other journal. These reads never send a trade.
+    const history=(route,validate,set)=>startPolling(async signal=>{
+      if(busyRef.current)return;
+      const version=mutation.current;
+      try{
+        const result=await read(route,signal);
+        if(current(signal,version))set(validate(result,asset)?result:null);
+      }catch{if(active&&!document.hidden&&!busyRef.current&&version===mutation.current)set(null);}
+    },20000);
+    const stopOrders=history(path+'/order-status/'+asset+'?limit=20',validEvmOrderHistory,setOrders);
+    const stopFills=history(path+'/verified-fills/'+asset+'?limit=20',validEvmFinalizedFills,setFills);
+    return()=>{active=false;stopStatus();stopOrders();stopFills();};
+  },[asset,stable,address,userId,allowed,getAccessToken]);
   const command=async(action)=>{
-    if(!allowed||busy)return;
+    if(!allowed||busyRef.current)return;
+    mutation.current++;busyRef.current=true;
     setBusy(true);setError('');
     try{await action();}
     catch(e){setError(e?.message||t.error);}
     finally{
       try{await refresh();}catch{setError(t.failed);}
-      setBusy(false);
+      busyRef.current=false;setBusy(false);
     }
   };
   // One owner action orchestrates the existing durable and independently
