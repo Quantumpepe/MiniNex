@@ -9,6 +9,7 @@ function AddressField({t,userId,coin,value,onChange,disabled,placeholder,validat
   const [entries,setEntries]=useState([]),[name,setName]=useState('');
   const [valid,setValid]=useState(false),[message,setMessage]=useState('');
   const [dismissed,setDismissed]=useState('');
+  const [search,setSearch]=useState('');
   useEffect(()=>{
     try{setEntries(readRecipients(userId,network));}
     catch{setMessage(t.addressBookLoadFailed);}
@@ -27,13 +28,29 @@ function AddressField({t,userId,coin,value,onChange,disabled,placeholder,validat
     catch{setMessage(t.addressBookSaveFailed);}
   }
   return <div className="mininex-recipient-address">
-    <label><span>{t.addressBookTitle}</span>
-      <select value="" disabled={disabled||!entries.length} onChange={event=>{
-        const row=entries[Number(event.target.value)];if(row){onChange(row.address);setMessage('');}
-      }}><option value="">{entries.length?t.addressBookChoose:t.addressBookEmpty}</option>
-        {entries.map((row,i)=><option key={i} value={i}>{row.name} · {row.address}</option>)}
-      </select>
-    </label>
+    <div className="mininex-recipient-picker">
+      <span className="mininex-recipient-caption">{t.addressBookTitle}</span>
+      {disabled||!entries.length?<button type="button" disabled className="mininex-recipient-trigger">
+        {entries.length?t.addressBookChoose:t.addressBookEmpty}
+      </button>:<details onToggle={event=>{if(!event.currentTarget.open)setSearch('');}}>
+        <summary className="mininex-recipient-trigger">{t.addressBookChoose}<span aria-hidden="true">▾</span></summary>
+        <div className="mininex-recipient-menu">
+          {entries.length>5&&<input type="search" value={search} aria-label={t.addressBookSearch}
+            placeholder={t.addressBookSearch} onChange={event=>setSearch(event.target.value)}
+            onKeyDown={event=>{if(event.key==='Enter')event.preventDefault();}}/>}
+          <div className="mininex-recipient-options">
+            {entries.filter(row=>(row.name+' '+row.address).toLowerCase().includes(search.trim().toLowerCase()))
+              .map((row,i)=><button type="button" key={row.address} className="mininex-recipient-option"
+                aria-label={row.name+' · '+row.address} title={row.name+' · '+row.address}
+                onClick={event=>{onChange(row.address);setMessage('');event.currentTarget.closest('details').open=false;}}>
+                <span>{row.name}</span><small>{row.address.slice(0,6)}…{row.address.slice(-4)}</small>
+              </button>)}
+            {!entries.some(row=>(row.name+' '+row.address).toLowerCase().includes(search.trim().toLowerCase()))&&
+              <p role="status">{t.addressBookNoMatch}</p>}
+          </div>
+        </div>
+      </details>}
+    </div>
     <label><span>{t.walletSendRecipient}</span>
       <input value={value} disabled={disabled} placeholder={placeholder} autoComplete="off" spellCheck={false}
         onChange={event=>onChange(event.target.value.trim())}/>

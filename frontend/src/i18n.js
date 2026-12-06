@@ -1,5 +1,7 @@
 export const DICTIONARY = {
   en: {
+    addressBookSearch: 'Search name or address',
+    addressBookNoMatch: 'No matching recipient',
     addressBookTitle: "Saved recipients",
     addressBookChoose: "Choose a recipient",
     addressBookEmpty: "No saved addresses yet",
@@ -673,6 +675,8 @@ export const DICTIONARY = {
     viewHistory: 'Open activity', selected: 'Selected',
   },
   de: {
+    addressBookSearch: 'Name oder Adresse suchen',
+    addressBookNoMatch: 'Kein passender Empfänger',
     addressBookTitle: "Gespeicherte Empfänger",
     addressBookChoose: "Empfänger auswählen",
     addressBookEmpty: "Noch keine Adressen gespeichert",
