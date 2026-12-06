@@ -31,7 +31,7 @@ function MarketChart({history,period,valid,t,asset}) {
     const line=data.map((p,i)=>(i?'L':'M')+x(p).toFixed(2)+' '+y(p).toFixed(2)).join(' ');
     return {line,area:line+' L288 96 L12 96 Z',last:y(data.at(-1)),color:prices.at(-1)>=prices[0]?'#5af3b4':'#ff9789'};
   },[history,period]);
-  if(!valid||!chart)return <div className="compact-chart-empty"><BarChart3 size={24}/><span>{t.compactNoChart}</span></div>;
+  if(!chart)return <div className="compact-chart-empty"><BarChart3 size={24}/><span>{t.compactNoChart}</span></div>;
   return <svg className="compact-chart-large" viewBox="0 0 300 110" preserveAspectRatio="none" role="img" aria-label={asset+' '+t.compactChartLabel}>
     <defs><linearGradient id="compact-market-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={chart.color} stopOpacity=".28"/><stop offset="100%" stopColor={chart.color} stopOpacity="0"/></linearGradient></defs>
     {[30,60,90].map(y=><line key={y} x1="12" x2="288" y1={y} y2={y} stroke="#28484b" strokeWidth=".5"/>)}
@@ -150,6 +150,7 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
         </div>
       </div>
       <div className="compact-chart-price"><strong>{formatAssetMoney(selected?.price_usdt,asset,lang)}</strong><span className={change!=null?(Number(change)>=0?'text-positive':'text-negative'):''}>{formatChange(change)} <small>24h</small></span></div>
+      {!valid&&history.length>1&&<small className="tiny-muted">{lang==='de'?'Gespeicherter Verlauf · Live-Kurs nicht verfügbar':'Saved history · live price unavailable'}</small>}
       {period==='d1'&&!hasDayHistory(history)&&<small className="tiny-muted">{t.historyLimit}</small>}
       <MarketChart history={history} period={period} valid={valid} t={t} asset={asset}/>
       <div className="compact-chart-footer">
