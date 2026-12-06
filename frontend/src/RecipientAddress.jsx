@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
-import {recipientNetwork,readRecipients,saveRecipient,validRecipient} from './addressBook.js';
+import {Trash2} from 'lucide-react';
+import {recipientNetwork,readRecipients,saveRecipient,removeRecipient,validRecipient} from './addressBook.js';
 // Remount per account/network; selection only edits the address, never sends.
 export default function RecipientAddress(props){
   return <AddressField key={props.userId+':'+recipientNetwork(props.coin)} {...props}/>;
@@ -27,6 +28,13 @@ function AddressField({t,userId,coin,value,onChange,disabled,placeholder,validat
     try{setEntries(saveRecipient(userId,network,{name,address:value}));setMessage(t.addressBookSaved);}
     catch{setMessage(t.addressBookSaveFailed);}
   }
+  function remove(row){
+    if(disabled||!window.confirm(t.addressBookDeleteConfirm+'\n'+row.name+'\n'+row.address))return;
+    try{
+      setEntries(removeRecipient(userId,network,row.address));
+      setSearch('');setMessage(t.addressBookDeleted);
+    }catch{setMessage(t.addressBookDeleteFailed);}
+  }
   return <div className="mininex-recipient-address">
     <div className="mininex-recipient-picker">
       <span className="mininex-recipient-caption">{t.addressBookTitle}</span>
@@ -40,11 +48,18 @@ function AddressField({t,userId,coin,value,onChange,disabled,placeholder,validat
             onKeyDown={event=>{if(event.key==='Enter')event.preventDefault();}}/>}
           <div className="mininex-recipient-options">
             {entries.filter(row=>(row.name+' '+row.address).toLowerCase().includes(search.trim().toLowerCase()))
-              .map((row,i)=><button type="button" key={row.address} className="mininex-recipient-option"
-                aria-label={row.name+' · '+row.address} title={row.name+' · '+row.address}
-                onClick={event=>{onChange(row.address);setMessage('');event.currentTarget.closest('details').open=false;}}>
-                <span>{row.name}</span><small>{row.address.slice(0,6)}…{row.address.slice(-4)}</small>
-              </button>)}
+              .map(row=><div key={row.address} className="mininex-recipient-row">
+                <button type="button" className="mininex-recipient-option"
+                  aria-label={row.name+' · '+row.address} title={row.name+' · '+row.address}
+                  onClick={event=>{onChange(row.address);setMessage('');event.currentTarget.closest('details').open=false;}}>
+                  <span>{row.name}</span><small>{row.address.slice(0,6)}…{row.address.slice(-4)}</small>
+                </button>
+                <button type="button" className="mininex-recipient-delete" disabled={disabled}
+                  aria-label={t.addressBookDelete+' · '+row.name+' · '+row.address}
+                  title={t.addressBookDelete} onClick={()=>remove(row)}>
+                  <Trash2 size={16} aria-hidden="true"/>
+                </button>
+              </div>)}
             {!entries.some(row=>(row.name+' '+row.address).toLowerCase().includes(search.trim().toLowerCase()))&&
               <p role="status">{t.addressBookNoMatch}</p>}
           </div>
