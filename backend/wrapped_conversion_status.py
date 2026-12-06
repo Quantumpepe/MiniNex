@@ -25,8 +25,15 @@ def conversion_checks(did, asset):
         checks.append((f"SELECT EXISTS(SELECT 1 FROM mininex_across_staged_orders WHERE {scope} AND state='OPEN')", args))
     if asset in ('AVAX', 'ETH'):
         checks.append(("SELECT EXISTS(SELECT 1 FROM mininex_avax_staged_orders WHERE privy_did=%s AND state='OPEN')", (did,)))
+    quote_scope = 'q.privy_did=%s' if asset == 'ETH' else 'q.privy_did=%s AND q.asset=%s'
+    checks.append((f"""SELECT EXISTS(SELECT 1 FROM mininex_ethereum_settlement_submissions s
+        JOIN mininex_ethereum_settlement_quotes q ON q.quote_id=s.quote_id AND q.privy_did=s.privy_did
+        WHERE {quote_scope} AND NOT EXISTS(
+          SELECT 1 FROM mininex_ethereum_settlement_finality f
+          WHERE f.quote_id=s.quote_id AND f.privy_did=s.privy_did))""", args))
     if asset == 'ETH':
         checks.extend([
+            ("SELECT EXISTS(SELECT 1 FROM mininex_live_order_intents WHERE privy_did=%s AND asset='ETH' AND state IN ('RESERVED','SENDING','SUBMITTED','RECONCILIATION_REQUIRED','REORG_PENDING'))", (did,)),
             ("SELECT EXISTS(SELECT 1 FROM mininex_live_eth_auto_sessions WHERE privy_did=%s AND status='ACTIVE')", (did,)),
             ("SELECT EXISTS(SELECT 1 FROM mininex_live_eth_auto_native_steps WHERE privy_did=%s AND status IN ('SENDING','SUBMITTED','RECONCILIATION_REQUIRED'))", (did,)),
         ])

@@ -55,3 +55,14 @@ def test_missing_or_failed_status_fails_closed(monkeypatch):
     assert error.value.status_code == 503
     with pytest.raises(HTTPException):
         m.get_wrapped_conversion_status('did:privy:owner', asset='BTC')
+
+
+@pytest.mark.parametrize('asset', ['ETH', 'BNB', 'POL', 'AVAX'])
+def test_conversion_queries_execute_on_isolated_ci_postgres(asset):
+    import os
+    import uuid
+    if os.getenv('CI', '').lower() != 'true' or not os.getenv('DATABASE_URL'):
+        pytest.skip('Isolated PostgreSQL CI database required')
+    result = m.get_wrapped_conversion_status('did:privy:unwrap_ci_' + uuid.uuid4().hex, asset=asset)
+    assert result['trading_or_orders_active'] is False
+    assert result['signing_authorized'] is False
