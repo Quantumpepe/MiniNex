@@ -62,7 +62,8 @@ def test_five_exact_user_budget_caps_respect_network_stable_decimals(
 
 def test_evm_paid_rates_reuse_one_server_only_batch_for_multiple_coins(monkeypatch):
     monkeypatch.setenv("MININEX_COINGECKO_PRO_API_KEY","test-server-only")
-    monkeypatch.setattr(rates,"_REFERENCE_CACHE",None)
+    from backend.coingecko_reference import SpotReferenceCache
+    monkeypatch.setattr(rates,"spot_references",SpotReferenceCache())
     now=int(time.time())
     payload={value:{"usd":123,"last_updated_at":now}
              for value in rates._IDS.values()}
@@ -70,6 +71,7 @@ def test_evm_paid_rates_reuse_one_server_only_batch_for_multiple_coins(monkeypat
     payload["tether"]["usd"]=1
     calls=[]
     class Response:
+        status_code=200
         content=b'{"prices":"verified"}'
         def raise_for_status(self):pass
         def json(self):return payload
@@ -86,7 +88,7 @@ def test_evm_paid_rates_reuse_one_server_only_batch_for_multiple_coins(monkeypat
         second=await rates.fetch_evm_policy_reference_rates("ARB","USDT")
         return first,second
     first,second=asyncio.run(read())
-    assert first is second
+    assert first == second
     assert len(calls)==1
     url,params,headers=calls[0]
     assert url==PRO_BASE+"/simple/price"

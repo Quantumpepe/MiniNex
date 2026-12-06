@@ -190,6 +190,8 @@ def test_kraken_mismatched_pair_spread_and_invalid_prices_never_verify():
 
 
 def test_gecko_429_waits_without_immediate_retries(monkeypatch):
+    from backend.coingecko_reference import SpotReferenceCache
+    monkeypatch.setattr(extra,"spot_references",SpotReferenceCache())
     calls = []
     delays = []
     class Response:
@@ -212,7 +214,7 @@ def test_gecko_429_waits_without_immediate_retries(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(svc._gecko_loop())
     assert len(calls) == 1
-    assert calls[0].count(",") == 11  # all twelve market assets in one call
+    assert calls[0].count(",") == 13  # twelve market assets plus both stables
     assert delays == [601]
     assert not svc._reference
     status=svc.diagnostics(now=NOW)

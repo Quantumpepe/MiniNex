@@ -21,6 +21,7 @@ import httpx
 import websockets
 
 from .coingecko_provider import coingecko_request_settings, COIN_IDS, MARKET_ASSETS
+from .coingecko_reference import spot_references, ReferenceUnavailable
 
 LOGGER = logging.getLogger("mininex.extra_markets")
 EXTRA_ASSETS = ("BNB", "SOL", "XRP", "TRX", "POL", "AVAX", "LINK", "QNT", "UNI", "ARB")
@@ -459,47 +460,30 @@ class ExtraMarketData:
                 await asyncio.sleep(6)
 
     async def _gecko_loop(self) -> None:
-        """Single batched CoinGecko request, 429-aware backoff, optional future key."""
-        url, headers, interval = gecko_request_settings()
-        failures = 0
+        """Consume the shared batch; provider cooldown applies to every caller."""
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0),
                                      follow_redirects=False) as client:
             while True:
+                _, _, interval = gecko_request_settings()
                 delay = interval
                 try:
-                    self._gecko_reference_requests_since_start += 1
-                    response = await client.get(url, params={
-                        "ids": ",".join(COIN_IDS[asset] for asset in MARKET_ASSETS),
-                        "vs_currencies": "usd",
-                        "include_last_updated_at": "true",
-                    }, headers=headers)
-                    if response.status_code == 429:
-                        failures += 1
-                        self._gecko_rate_limited = True
-                        delay = gecko_backoff_seconds(
-                            failures, retry_after=response.headers.get("Retry-After"),
-                            now=self.clock(), base_interval=interval,
-                        )
-                        self.last_error = "Reference: CoinGecko HTTP 429 (cooldown)"
-                        LOGGER.warning("CoinGecko rate limited; pausing %d seconds; "
-                                       "Kraken independent fallback remains available", delay)
-                    else:
-                        response.raise_for_status()
-                        if len(response.content) > 196_000:
-                            raise ValueError("Oversized CoinGecko response")
-                        if not self.ingest_gecko(response.json()):
-                            raise ValueError("No fresh CoinGecko reference prices")
-                        self._gecko_reference_successes_since_start += 1
-                        failures = 0
-                        self._gecko_rate_limited = False
+                    payload = await spot_references.fetch(client)
+                    if not self.ingest_gecko(payload):
+                        raise ValueError("No fresh CoinGecko reference prices")
+                    self._gecko_rate_limited = False
+                except ReferenceUnavailable as exc:
+                    delay = max(1, math.ceil(exc.retry_in))
+                    self._gecko_rate_limited = exc.rate_limited
+                    self.last_error = ("Reference: CoinGecko HTTP 429 (cooldown)"
+                                       if exc.rate_limited else "Reference: CoinGecko unavailable")
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    failures += 1
-                    delay = max(interval, min(GECKO_BACKOFF_CAP, 120 * 2 ** min(failures, 4)))
                     self.last_error = "Reference: CoinGecko unavailable"
                     LOGGER.warning("CoinGecko reference unavailable (%s); retry in %d s",
                                    type(exc).__name__, delay)
+                self._gecko_reference_requests_since_start = spot_references.requests
+                self._gecko_reference_successes_since_start = spot_references.successes
                 self._gecko_next_attempt_at = self.clock() + delay
                 await asyncio.sleep(delay)
 

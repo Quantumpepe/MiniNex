@@ -543,8 +543,12 @@ class SharedEvmLiveWorker:
         self._task=None
         self._bridge_task=None
         self._net_accounting_task=None
+        self._token_accounting_task=None
 
     async def start(self)->None:
+        if evm_auto_worker_enabled() and self._token_accounting_task is None:
+            self._token_accounting_task=asyncio.create_task(
+                self._run_token_accounting(),name="mininex-token-history-accounting")
         if evm_auto_worker_enabled() and self._task is None:
             self._task=asyncio.create_task(
                 self._run(),name="mininex-shared-evm-auto-live")
@@ -556,14 +560,35 @@ class SharedEvmLiveWorker:
                 self._run_net_accounting(),name="mininex-staged-net-accounting")
 
     async def stop(self)->None:
-        tasks=[t for t in (self._task,self._bridge_task,self._net_accounting_task) if t is not None]
+        tasks=[t for t in (self._task,self._bridge_task,self._net_accounting_task,
+                           self._token_accounting_task) if t is not None]
         self._task=None
         self._bridge_task=None
         self._net_accounting_task=None
+        self._token_accounting_task=None
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def _run_token_accounting(self):
+        """Capture immutable historical rates without holding the signal loop.
+
+        This path cannot sign, send or create fee obligations. Send-capable
+        reconciliation stays ordered with execution until nonce coordination
+        covers those paths as well. One task prevents overlapping captures.
+        """
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12),follow_redirects=False) as client:
+            while True:
+                await asyncio.sleep(_INTERVAL_SECONDS)
+                if not evm_auto_worker_enabled():
+                    continue
+                try:
+                    await reconcile_verified_erc20_fees_once(client=client,capture_only=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOG.exception("Verified EVM token accounting needs reconciliation")
 
     async def _run_net_accounting(self):
         from .staged_net_valuation import reconcile_staged_net_valuations_once
@@ -688,15 +713,6 @@ class SharedEvmLiveWorker:
                     raise
                 except Exception:
                     LOG.exception("Original native EVM SELL reconciliation unavailable")
-                # Passive cost/HWM reconciliation is independent of an
-                # individual coin's current ACTIVE vs PAUSED trading state.
-                # Never send a fee wallet transfer or block new trade signals.
-                try:
-                    await reconcile_verified_erc20_fees_once(client=client,capture_only=True)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    LOG.exception("Verified EVM token accounting needs reconciliation")
                 try:
                     # Confirm and credit previously sent exact Treasury fees,
                     # even if the original user later revokes auto permission.

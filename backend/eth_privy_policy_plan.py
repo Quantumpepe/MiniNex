@@ -30,7 +30,7 @@ from .eth_privy_user_policy_blueprint import (
     build_eth_privy_user_policy_blueprint,
     inspect_eth_user_policy_blueprint,
 )
-from .coingecko_provider import coingecko_request_settings
+from .coingecko_reference import spot_references
 from .eth_user_enrollment_preflight import get_eth_user_enrollment_preflight
 from .eth_user_consent import _require_enrollment_evidence, _require_policy_roles
 from .storage import _safe_did
@@ -123,27 +123,8 @@ async def fetch_reference_prices() -> dict:
     Pro hostname, never leaked to a mobile wallet or appended to a URL.
     This uses the same transport routing as every other live EVM coin.
     """
-    url, private_headers, _interval = coingecko_request_settings("/simple/price")
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(7.0), follow_redirects=False,
-        ) as client:
-            response = await client.get(
-                url,
-                params={
-                    "ids": ",".join(_PRICE_ASSETS),
-                    "vs_currencies": "usd",
-                    "include_last_updated_at": "true",
-                },
-                headers={"Accept": "application/json", **private_headers},
-            )
-            response.raise_for_status()
-            if len(response.content) > 24_000:
-                raise ValueError("Oversized price snapshot")
-            payload = response.json()
-            if type(payload) is not dict:
-                raise ValueError("Unrecognized quote payload")
-            return payload
+        return await spot_references.fetch()
     except (httpx.HTTPError, ValueError, TypeError):
         LOG.warning("ETH reference price snapshot unavailable")
         raise HTTPException(503, "Fresh ETH/stablecoin references unavailable") from None

@@ -71,12 +71,10 @@ def test_failed_owner_privy_send_does_not_retry_original(monkeypatch):
     assert len(calls)==1
 
 
-def test_live_worker_cost_hwm_fee_execution_order_is_explicit():
+def test_live_worker_confirms_original_fee_receipts_before_new_fee_sends():
     import inspect
     from backend.shared_evm_live_worker import SharedEvmLiveWorker
     source=inspect.getsource(SharedEvmLiveWorker._run)
-    assert source.index("reconcile_verified_erc20_fees_once(client=client,capture_only=True)") < source.index(
-        "reconcile_auto_fee_receipts_once()")
     assert source.index("reconcile_auto_fee_receipts_once()") < source.index(
         "run_owner_approved_auto_fee_batch(client=client)")
 

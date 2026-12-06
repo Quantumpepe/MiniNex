@@ -426,7 +426,7 @@ def test_session_query_failure_does_not_strand_prior_onchain_settlements(monkeyp
         await worker.SharedEvmLiveWorker(market=object())._run()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(run())
-    assert calls==["approvals","swaps","native_buy","native_sell","historical",
+    assert calls==["approvals","swaps","native_buy","native_sell",
                    "treasury_finality","fee_batch"]
 
 
