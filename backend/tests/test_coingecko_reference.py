@@ -87,6 +87,8 @@ def test_configuration_change_invalidates_batch_and_uses_headers_only(monkeypatc
 
 @pytest.mark.parametrize("damage", ["stale", "future", "offpeg", "missing", "nan", "bool"])
 def test_live_rejects_invalid_pair_without_refetching_each_owner(monkeypatch, damage):
+    from backend import alternative_usd_reference as alt
+    monkeypatch.setattr(alt, "alternative_references", alt.AlternativeUSDReferences())
     data = payload()
     if damage == "stale": data["chainlink"]["last_updated_at"] -= 91
     if damage == "future": data["chainlink"]["last_updated_at"] += 60
@@ -111,7 +113,8 @@ def test_live_rejects_invalid_pair_without_refetching_each_owner(monkeypatch, da
         if damage != "offpeg":
             await policy.fetch_evm_policy_reference_rates("ETH", "USDC")
     run(check())
-    assert len(calls) == 1
+    assert sum(r.url.host == "api.coingecko.com" for r in calls) == 1
+    assert len(calls) == 4  # one shared fallback discovery/batch, never per owner
 
 
 def test_expired_refresh_failure_never_returns_previous_success(monkeypatch):
@@ -132,6 +135,8 @@ def test_expired_refresh_failure_never_returns_previous_success(monkeypatch):
 
 
 def test_market_policy_legacy_eth_and_paper_share_same_snapshot(monkeypatch):
+    from backend import alternative_usd_reference as alt
+    monkeypatch.setattr(alt, "alternative_references", alt.AlternativeUSDReferences())
     cache = shared.SpotReferenceCache()
     for module in (policy, eth, paper, extra):
         monkeypatch.setattr(module, "spot_references", cache)
@@ -160,4 +165,5 @@ def test_market_policy_legacy_eth_and_paper_share_same_snapshot(monkeypatch):
             with pytest.raises(HTTPException):
                 await policy.fetch_evm_policy_reference_rates("LINK", "USDC")
     run(check())
-    assert len(calls) == 1
+    assert sum(r.url.host == "api.coingecko.com" for r in calls) == 1
+    assert len(calls) == 4

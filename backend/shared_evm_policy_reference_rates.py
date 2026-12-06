@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from .shared_evm_swap_receipts import _pair
 from .coingecko_provider import COIN_IDS
 from .coingecko_reference import spot_references
+from .alternative_usd_reference import fetch_verified_references, reference_source
 
 _IDS={asset:COIN_IDS[asset] for asset in (
     "BTC","ETH","BNB","SOL","XRP","TRX","POL","AVAX","LINK","QNT","UNI","ARB","USDC","USDT"
@@ -88,7 +89,7 @@ def derive_user_budget_evm_atomic_caps(
         "budget_usd_user_selected":(budget_usd if type(budget_usd) is int
                                      else format(budget,"f")),
         "pricing_snapshot_unix":now,
-        "price_feed":"COINGECKO_REFERENCE_ONLY",
+        "price_feed":reference_source(snapshot)+"_REFERENCE_ONLY",
         "swap_quote_ready":False,
         "privy_grant_created":False,
     }
@@ -106,7 +107,7 @@ async def fetch_evm_policy_reference_rates(asset:str,stable:str)->dict:
     if asset not in _IDS or asset in ("USDC","USDT") or stable not in ("USDC","USDT"):
         raise ValueError("Unknown settlement reference pair")
     try:
-        payload=await spot_references.fetch()
+        payload=await fetch_verified_references(spot_references, (asset, stable))
         now=int(time.time())
         _price(payload,asset,now)
         _price(payload,stable,now)

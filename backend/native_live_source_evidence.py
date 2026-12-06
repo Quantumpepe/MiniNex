@@ -63,7 +63,7 @@ def _native_rate(data:object,asset:str,now:int)->Decimal:
 
 
 async def fresh_native_usd_prices(asset:str)->dict[str,Decimal]:
-    """One shared CoinGecko reference read for native coin and stable sources.
+    """Shared verified USD references for native coin and both stable sources.
 
     This is reference pricing for a capital calculation only; never a
     substitute for a fresh THORChain destination/fee/amount quote.
@@ -71,6 +71,11 @@ async def fresh_native_usd_prices(asset:str)->dict[str,Decimal]:
     if asset not in _NATIVE or asset not in COIN_IDS:
         raise HTTPException(422,"Unknown original native live price asset")
     data=await fetch_evm_policy_reference_rates(asset,"USDC")
+    try:
+        _native_rate(data,"USDT",int(time.time()))
+    except (ValueError,TypeError,KeyError):
+        extra=await fetch_evm_policy_reference_rates(asset,"USDT")
+        data={**data, COIN_IDS["USDT"]:extra[COIN_IDS["USDT"]]}
     now=int(time.time())
     try:
         return {coin:_native_rate(data,coin,now) for coin in (asset,"USDC","USDT")}

@@ -160,6 +160,7 @@ def test_missing_or_same_quorum_ids_are_rejected():
 
 
 def test_prices_fetch_fixed_source_no_dynamic_url_and_size_bound(monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: NOW)
     from backend.coingecko_reference import SpotReferenceCache
     monkeypatch.setattr(planner,"spot_references",SpotReferenceCache())
     monkeypatch.delenv("MININEX_COINGECKO_PRO_API_KEY",raising=False)
@@ -184,6 +185,7 @@ def test_prices_fetch_fixed_source_no_dynamic_url_and_size_bound(monkeypatch):
 def test_eth_owner_grant_reference_prices_use_configured_backend_only_pro_plan(
     monkeypatch,
 ):
+    monkeypatch.setattr(time, "time", lambda: NOW)
     from backend.coingecko_reference import SpotReferenceCache
     monkeypatch.setattr(planner,"spot_references",SpotReferenceCache())
     monkeypatch.setenv("MININEX_COINGECKO_PRO_API_KEY","private_backend_only")

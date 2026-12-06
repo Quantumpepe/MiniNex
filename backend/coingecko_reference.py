@@ -15,6 +15,7 @@ import time
 import httpx
 
 from .coingecko_provider import COIN_IDS, coingecko_request_settings
+from .coingecko_usage import tracked_get
 
 LOG = logging.getLogger("mininex.spot_reference")
 
@@ -103,7 +104,7 @@ class SpotReferenceCache:
 
     @staticmethod
     async def _request(client, endpoint, headers):
-        return await client.get(endpoint, params={
+        return await tracked_get(client, endpoint, category="spot", params={
             "ids": ",".join(dict.fromkeys(COIN_IDS.values())),
             "vs_currencies": "usd", "include_last_updated_at": "true",
         }, headers={"Accept": "application/json", **headers})
