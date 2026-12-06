@@ -1,4 +1,5 @@
-import React,{useCallback,useEffect,useState} from 'react';
+import {startPolling} from './polling.js';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {API_BASE} from './data.js';
 
 // All commands target the authenticated user's existing PAPER session.
@@ -25,14 +26,16 @@ export default function AssetPaperControl({asset,t,getAccessToken,enabled}){
   const [ready,setReady]=useState(false);
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
+  const mutation=useRef(0),busyRef=useRef(false);
 
-  const refresh=useCallback(async()=>{
+  const refresh=useCallback(async signal=>{
     if(!enabled)return;
     const token=await getAccessToken();
+    signal?.throwIfAborted();
     if(!token)throw Error('Login required');
     const response=await fetch(API_BASE+'/api/user-paper/'+asset,{
       headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-      cache:'no-store'
+      cache:'no-store',signal
     });
     if(!response.ok)throw Error('Session unavailable');
     const data=await response.json();
@@ -41,28 +44,27 @@ export default function AssetPaperControl({asset,t,getAccessToken,enabled}){
   },[asset,enabled,getAccessToken]);
 
   useEffect(()=>{
-    if(!enabled){setReady(false);setSession(null);setFailed(false);return;}
-    let active=true;
-    (async()=>{
+    setReady(false);setSession(null);setFailed(false);
+    if(!enabled)return;
+    let active=true,available=false;
+    const stop=startPolling(async signal=>{
+      if(busyRef.current)return;
+      const version=mutation.current;
+      const current=()=>active&&!signal.aborted&&!busyRef.current&&version===mutation.current;
       try{
-        const response=await fetch(API_BASE+'/api/user-paper/availability',{cache:'no-store'});
-        if(!response.ok)throw Error('Simulation availability unavailable');
-        const availability=await response.json();
-        if(availability?.paper_available!==true){
-          if(active){setReady(false);setSession(null);}return;
+        if(!available){
+          const response=await fetch(API_BASE+'/api/user-paper/availability',{cache:'no-store',signal});
+          if(!response.ok)throw Error('Simulation availability unavailable');
+          const availability=await response.json();
+          if(!current())return;
+          if(availability?.paper_available!==true){setReady(false);setSession(null);return;}
+          available=true;
         }
-        const data=await refresh();
-        if(active){setReady(true);setSession(data);setLoadedAt(Date.now());setFailed(false);}
-      }catch{if(active){setReady(false);setSession(null);setFailed(true);}}
-    })();
-    const poll=window.setInterval(async()=>{
-      if(!active||document.hidden)return;
-      try{
-        const data=await refresh();
-        if(active&&data){setSession(data);setLoadedAt(Date.now());setFailed(false);}
-      }catch{if(active)setFailed(true);}
+        const data=await refresh(signal);
+        if(current()){setReady(true);setSession(data);setLoadedAt(Date.now());setFailed(false);}
+      }catch{if(active&&!document.hidden&&!busyRef.current&&version===mutation.current)setFailed(true);}
     },20000);
-    return()=>{active=false;window.clearInterval(poll);};
+    return()=>{active=false;stop();};
   },[enabled,refresh]);
 
   useEffect(()=>{
@@ -72,7 +74,8 @@ export default function AssetPaperControl({asset,t,getAccessToken,enabled}){
   },[ready,session?.status]);
 
   const command=async action=>{
-    if(!ready||busy||!session)return;
+    if(!ready||busyRef.current||!session)return;
+    mutation.current++;busyRef.current=true;
     setBusy(true);setFailed(false);
     try{
       const token=await getAccessToken();
@@ -87,7 +90,7 @@ export default function AssetPaperControl({asset,t,getAccessToken,enabled}){
       if(!validSession(data,asset))throw Error('Invalid paper state');
       setSession(data);setLoadedAt(Date.now());setNow(Date.now());
     }catch{setFailed(true);}
-    finally{setBusy(false);}
+    finally{busyRef.current=false;setBusy(false);}
   };
 
   if(!enabled||!ready&&!failed)return null;

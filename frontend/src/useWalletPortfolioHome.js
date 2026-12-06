@@ -1,3 +1,4 @@
+import {startPolling} from './polling.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {readLiveEquity,appendLiveEquity,saveLiveEquity,losesWalletCoverage,mergeLiveEquity} from './livePortfolioHistory.js';
 import {usePrivy} from '@privy-io/react-auth';
@@ -30,52 +31,41 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
   // OTA restart. The server samples independently of this component.
   useEffect(()=>{
     if(!ready||!authenticated||!did||!visible)return;
-    let active=true,inFlight=false;
-    const controller=new AbortController();
-    const syncHistory=async()=>{
-      if(inFlight||!active||document.hidden)return;
-      inFlight=true;
+    let active=true;
+    const syncHistory=async signal=>{
       try{
         const token=await tokenRef.current();
-        if(!token)return;
+        if(!active||signal.aborted||!token)return;
         const response=await fetch(API_BASE+'/api/portfolio/history',{
           headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-          cache:'no-store',signal:controller.signal
+          cache:'no-store',signal
         });
         if(!response.ok)return;
         const data=await response.json();
         if(data?.mode!=='LIVE_WALLET_HISTORY'||data.currency!=='USD'||
-           !Array.isArray(data.points)||data.points.length>2500||!active)return;
+           !Array.isArray(data.points)||data.points.length>2500||!active||signal.aborted)return;
         setSamples(prev=>{
-          if(!active)return prev;
+          if(!active||signal.aborted)return prev;
           const local=prev.did===did?prev.points:readLiveEquity(did);
           return {did,points:mergeLiveEquity(local,data.points)};
         });
       }catch{/* Keep local observations when server history is temporarily unavailable. */}
-      finally{inFlight=false;}
     };
-    void syncHistory();
-    const timer=window.setInterval(syncHistory,60000);
-    const refresh=()=>{if(!document.hidden)void syncHistory();};
+    const stop=startPolling(syncHistory,60000);
+    const refresh=()=>void stop.refresh({queue:false});
     window.addEventListener('focus',refresh);
-    document.addEventListener('visibilitychange',refresh);
-    return ()=>{active=false;controller.abort();window.clearInterval(timer);
-      window.removeEventListener('focus',refresh);
-      document.removeEventListener('visibilitychange',refresh);};
+    return()=>{active=false;stop();window.removeEventListener('focus',refresh);};
   },[ready,authenticated,did,visible,refreshNonce]);
   useEffect(()=>{
     if(!ready||!authenticated||!did||!visible)return;
-    let active=true,inFlight=false;
-    const controller=new AbortController();
-    const syncReturn=async()=>{
-      if(inFlight||!active||document.hidden)return;
-      inFlight=true;
+    let active=true;
+    const syncReturn=async signal=>{
       try{
         const token=await tokenRef.current();
-        if(!token)return;
+        if(!active||signal.aborted||!token)return;
         const response=await fetch(API_BASE+'/api/portfolio/realized-return',{
           headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-          cache:'no-store',signal:controller.signal
+          cache:'no-store',signal
         });
         if(!response.ok)throw Error('Return unavailable');
         const data=await response.json();
@@ -87,17 +77,16 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
         const pct=data.pnl_pct===null?null:Number(data.pnl_pct);
         if((pnl!==null&&!Number.isFinite(pnl))||(pct!==null&&!Number.isFinite(pct)))
           throw Error('Invalid return amounts');
-        if(active)setRealized({did,data:{pnl,pct,pending:data.pending_closes,stale:false}});
+        if(active&&!signal.aborted)setRealized({did,data:{pnl,pct,pending:data.pending_closes,stale:false}});
       }catch{
-        if(active)setRealized(previous=>previous.did===did&&previous.data
+        if(active&&!document.hidden)setRealized(previous=>previous.did===did&&previous.data
           ?{did,data:{...previous.data,stale:true}}:{did,data:null});
-      }finally{inFlight=false;}
+      }
     };
-    void syncReturn();
-    const timer=window.setInterval(syncReturn,60000);
-    window.addEventListener('mininex-activity-updated',syncReturn);
-    return ()=>{active=false;controller.abort();window.clearInterval(timer);
-      window.removeEventListener('mininex-activity-updated',syncReturn);};
+    const stop=startPolling(syncReturn,60000);
+    const refresh=()=>void stop.refresh();
+    window.addEventListener('mininex-activity-updated',refresh);
+    return()=>{active=false;stop();window.removeEventListener('mininex-activity-updated',refresh);};
   },[ready,authenticated,did,visible,refreshNonce]);
   useEffect(()=>{
     if(!ready||!authenticated||!did)
@@ -105,8 +94,7 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
         {did:null,summary:null});
   },[ready,authenticated,did]);
   useEffect(()=>{
-    let active=true,inFlight=false,refreshQueued=false;
-    const controllers=new Set();
+    let active=true;
     // Keep the LAST independently verified wallet data when navigation hides
     // the overview or a refresh begins. A page change is not a logout.
     // A different Privy DID, however, must never inherit old wallet values.
@@ -124,18 +112,15 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
       owned&&previous.did===did?previous:{did:owned?did:null,points:owned?readLiveEquity(did):[]});
     if(!owned)
       return ()=>{active=false;};
-    const sync=async()=>{
-      if(!active||inFlight||document.hidden||!visibleRef.current)return;
-      inFlight=true;
-      const controller=new AbortController();
-      controllers.add(controller);
+    const sync=async signal=>{
       try{
         const token=await tokenRef.current();
+        if(!active||signal.aborted)return;
         if(!token)throw new Error('Authentication required');
         const values=await Promise.all(SOURCES.map(async ([key,path,validate])=>{
           try{
             const response=await fetch(API_BASE+path,{
-              method:'GET',cache:'no-store',signal:controller.signal,
+              method:'GET',cache:'no-store',signal,
               headers:{Authorization:'Bearer '+token,Accept:'application/json'},
             });
             if(!response.ok)throw new Error('Wallet source unavailable');
@@ -144,14 +129,19 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
             // Publish verified initial sources immediately; do not wait for
             // the slowest network. Keep the last complete batch on refresh
             // until all sources have settled, avoiding mixed-time totals.
-            if(active&&!controller.signal.aborted)setState(previous=>{
+            if(active&&!signal.aborted)setState(previous=>{
               if(previous.did!==did||previous.sources?.[key])return previous;
               return {did,sources:{...previous.sources,[key]:data},status:'refreshing'};
             });
             return [key,data];
           }catch{return [key,null];}
         }));
-        if(!active||controller.signal.aborted)return;
+        if(!active)return;
+        if(signal.aborted){
+          if(!document.hidden)setState(previous=>previous.did===did
+            ?{...previous,status:previous.sources?'stale':'error'}:previous);
+          return;
+        }
         const verified=Object.fromEntries(values.filter(([,data])=>data));
         setState(previous=>{
           if(previous.did!==did)return previous;
@@ -164,31 +154,20 @@ export default function useWalletPortfolioHome(visible,refreshNonce,markets,sync
             status:Object.keys(verified).length===SOURCES.length?'ready':'partial'};
         });
       }catch{
-        if(active&&!controller.signal.aborted)
+        if(active&&!document.hidden)
           setState(previous=>previous.did===did
             ?{...previous,status:previous.sources?'stale':'error'}:previous);
-      }finally{
-        inFlight=false;controllers.delete(controller);
-        if(active&&refreshQueued){refreshQueued=false;void sync();}
       }
     };
-    syncRef.current=sync;
-    sync();
-    // An outgoing transfer may finish while the overview is open. Update
-    // the total portfolio immediately rather than waiting for the next poll.
-    const unsubscribe=onConfirmedWalletTransfer(did,()=>{
-      if(inFlight)refreshQueued=true;
-      else void sync();
-    });
-    const refreshWhenVisible=()=>{if(!document.hidden)void sync();};
+    const stop=startPolling(sync,20000,{enabled:()=>visibleRef.current});
+    syncRef.current=()=>stop.refresh({queue:false});
+    // A finalized transfer queues exactly one fresh batch after an active read.
+    const unsubscribe=onConfirmedWalletTransfer(did,()=>void stop.refresh());
+    const refreshWhenVisible=()=>void stop.refresh({queue:false});
     window.addEventListener('focus',refreshWhenVisible);
-    document.addEventListener('visibilitychange',refreshWhenVisible);
-    const interval=window.setInterval(sync,20000);
-    return ()=>{
-      active=false;syncRef.current=null;unsubscribe();window.clearInterval(interval);
+    return()=>{
+      active=false;syncRef.current=null;unsubscribe();stop();
       window.removeEventListener('focus',refreshWhenVisible);
-      document.removeEventListener('visibilitychange',refreshWhenVisible);
-      for(const c of controllers)c.abort();
     };
   },[ready,authenticated,did,refreshNonce]);
   // Navigation must not abort an existing network request. Poll only when
