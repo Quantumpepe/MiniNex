@@ -243,7 +243,11 @@ def home():
 @app.get("/health")
 def health():
     # Deployment health != independently verified market data.
-    return {"status": "ok"}
+    result={"status": "ok"}
+    revision=os.getenv("RENDER_GIT_COMMIT", "")
+    if len(revision)==40 and all(c in "0123456789abcdef" for c in revision):
+        result["build_commit"]=revision
+    return result
 
 
 @app.get("/api/updates/latest")

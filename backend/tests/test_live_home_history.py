@@ -70,3 +70,12 @@ def test_endpoint_requires_auth_and_never_caches_private_response(monkeypatch):
     r=client.get('/api/live/home-history?scope=ETH')
     assert r.json()=={'did':'did:privy:alice','scope':'ETH'}
     assert r.headers['cache-control']=='private, no-store'
+
+
+@pytest.mark.parametrize('revision',['','main','secret-not-a-commit','a'*40])
+def test_health_exposes_only_a_valid_deployed_commit(monkeypatch,revision):
+    monkeypatch.setenv('RENDER_GIT_COMMIT',revision)
+    response=TestClient(api.app).get('/health')
+    assert response.status_code==200
+    assert response.json()==({'status':'ok','build_commit':revision}
+                             if revision=='a'*40 else {'status':'ok'})
