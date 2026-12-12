@@ -27,7 +27,6 @@ export default function SupportContact({lang,onBack}){
   <button type="button" className="support-back" onClick={onBack} disabled={busy}><ArrowLeft size={18}/> {de?'Zurück':'Back'}</button>
   <h1><Mail size={24}/> {de?'MiniNex Kontakt':'MiniNex contact'}</h1>
   <form className="support-contact-form" onSubmit={submit}>
-   
    {!authenticated&&<><p role="status">{de?'Bitte zuerst anmelden.':'Please sign in first.'}</p><button type="button" className="support-contact-toggle" disabled={!ready} onClick={()=>login()}>{de?'Anmelden':'Sign in'}</button></>}
    <fieldset disabled={busy||!authenticated}>
     <label>{de?'Name':'Name'}<input name="name" autoComplete="name" maxLength={120} required/></label>
