@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import json
+import logging
 import os
 import re
 import smtplib
@@ -21,6 +22,7 @@ _guard = threading.Lock()
 _attempts = deque()
 _seen = {}
 MAX_BODY = 20000
+logger = logging.getLogger('uvicorn.error')
 
 def valid_email(value):
     return isinstance(value, str) and len(value) <= 254 and EMAIL.fullmatch(value) is not None
@@ -96,7 +98,14 @@ async def deliver(request, project, identity):
     reserve(project,identity,data[-1])
     try:
         await asyncio.to_thread(send_mail,settings,project,data)
-    except Exception:
+    except Exception as exc:
+        # Never log the SMTP response string, addresses, credentials or request content.
+        code = getattr(exc, "smtp_code", None)
+        error_number = getattr(exc, "errno", None)
+        logger.warning("Support SMTP failure project=%s type=%s smtp_code=%s errno=%s",
+                       project, type(exc).__name__,
+                       code if isinstance(code, int) else "-",
+                       error_number if isinstance(error_number, int) else "-")
         raise HTTPException(502, "Support delivery not confirmed") from None
     return JSONResponse({"ok":True},headers={"Cache-Control":"no-store"})
 
