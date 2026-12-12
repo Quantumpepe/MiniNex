@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, Bitcoin,
   Check, ChevronDown, CircleAlert, Clock3, Globe2,
-  History, Info, LayoutDashboard, RefreshCcw,
+  History, Info, LayoutDashboard, Mail, RefreshCcw,
   Settings2, ShieldCheck, Sparkles, TrendingDown, TrendingUp, Wallet,
   Zap,
 } from 'lucide-react';
@@ -377,7 +377,7 @@ export default function App() {
   const helpRef=useRef(false);
   const backRef=useRef(null);
   const navigate=next=>{
-    if(!['overview','activity','wallet','settings'].includes(next) || next===pageRef.current)return;
+    if(!['overview','activity','wallet','settings','contact'].includes(next) || next===pageRef.current)return;
     previousPages.current.push(pageRef.current);
     pageRef.current=next;
     setPage(next);
@@ -466,6 +466,7 @@ export default function App() {
             <button type="button" className={language==='de'?'selected':''} onClick={()=>chooseLang('de')} aria-pressed={language==='de'}>DE</button>
             <button type="button" className={language==='en'?'selected':''} onClick={()=>chooseLang('en')} aria-pressed={language==='en'}>EN</button>
           </div>
+          <button className="icon-btn contact-icon" type="button" aria-label={language==='de'?'Kontakt':'Contact'} title={language==='de'?'Kontakt':'Contact'} onClick={()=>navigate('contact')}><Mail size={19}/></button>
           <button className="icon-btn mobile-settings-btn" type="button" aria-label={t.settings} title={t.settings} onClick={()=>navigate('settings')}><Settings2 size={17}/></button>
           <button type="button" className="sim-toggle" onClick={toggleSimulation} style={{marginRight:"8px",padding:"6px 10px",borderRadius:"8px",border:"1px solid #3a5a6a",background:paperVisible?"#1aa979":"#1a2a35",color:"#fff",fontSize:"12px"}}>
           {paperVisible ? (language==="de"?"Sim aus":"Sim off") : (language==="de"?"Sim an":"Sim on")}
@@ -539,10 +540,12 @@ export default function App() {
           <ActivityReport t={t}/>
         </>}
 
+        {page==='contact'&&<SupportContact lang={language} onBack={back}/>}
+
         {page==='settings'&&<>
           <section className="page-heading settings-heading"><h1>{t.settings}</h1><button type="button" className="settings-info-button" aria-label={t.helpTitle} aria-expanded={helpOpen} aria-controls="mininex-help" onClick={()=>setHelpOpen(v=>!v)}><Info size={22}/></button></section>
           {helpOpen && <HelpCenter t={t}/>}
-          <SupportContact lang={language}/>
+          <section className="panel settings-panel"><button type="button" className="support-contact-toggle" onClick={()=>navigate('contact')}><Mail size={19}/> {language==='de'?'Kontakt':'Contact'}</button></section>
 
           <section className="panel settings-panel"><div className="settings-row"><span className="settings-icon"><Globe2 size={21}/></span><div><h2>{t.language}</h2></div></div>
             <div className="language-options"><button type="button" className={language==='de'?'chosen':''} onClick={()=>chooseLang('de')}><span>🇩🇪 Deutsch</span>{language==='de'&&<Check size={17}/>}</button><button type="button" className={language==='en'?'chosen':''} onClick={()=>chooseLang('en')}><span>🇬🇧 English</span>{language==='en'&&<Check size={17}/>}</button></div>

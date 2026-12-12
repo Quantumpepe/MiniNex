@@ -1,6 +1,6 @@
 import React, {useMemo} from 'react';
 import miniNexLogoData from '../branding/mininex-logo.webp.b64?raw';
-import {ArrowDownLeft, ArrowUpRight, BarChart3, Bitcoin, Settings2, Wallet} from 'lucide-react';
+import {ArrowDownLeft, ArrowUpRight, BarChart3, Bitcoin, Mail, Settings2, Wallet} from 'lucide-react';
 import {CHART_WINDOWS,hasDayHistory} from './marketHistoryCache.js';
 import {compactChartData} from './compact.js';
 import {walletValueDisplay} from './walletValueDisplay.js';
@@ -123,6 +123,7 @@ export default function CompactOverview({t,lang,chooseLang,asset,setAsset,period
           <button type="button" className={lang==='de'?'selected':''} onClick={()=>chooseLang('de')} aria-pressed={lang==='de'}>DE</button>
           <button type="button" className={lang==='en'?'selected':''} onClick={()=>chooseLang('en')} aria-pressed={lang==='en'}>EN</button>
         </div>
+        <button className="icon-btn contact-icon" type="button" aria-label={lang==='de'?'Kontakt':'Contact'} title={lang==='de'?'Kontakt':'Contact'} onClick={()=>goTo('contact')}><Mail size={19}/></button>
         <button className="icon-btn compact-settings-btn" type="button" aria-label={t.settings} title={t.settings} onClick={()=>goTo('settings')}><Settings2 size={17}/></button>
       </div>
     </div>
