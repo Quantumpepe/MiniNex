@@ -11,11 +11,10 @@ import time
 from collections import deque
 from email.message import EmailMessage
 
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse
 from .auth import verify_privy_bearer
 
-router = APIRouter()
 TOPICS = {"general", "support", "business", "security"}
 EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
 _guard = threading.Lock()
@@ -101,15 +100,17 @@ async def deliver(request, project, identity):
         raise HTTPException(502, "Support delivery not confirmed") from None
     return JSONResponse({"ok":True},headers={"Cache-Control":"no-store"})
 
-@router.post("/api/support/contact",include_in_schema=False)
 async def mininex_contact(request: Request):
     identity=verify_privy_bearer(request.headers.get("authorization"))["user_id"]
     return await deliver(request,"MININEX",identity)
 
-@router.post("/internal/support/quantum",include_in_schema=False)
 async def quantum_contact(request: Request):
     key=os.getenv("QUANTUM_SUPPORT_RELAY_KEY","")
     header=request.headers.get("authorization","")
     if len(key)!=64 or not re.fullmatch(r"[a-f0-9]{64}",key) or not hmac.compare_digest(header.encode("utf-8"),("Bearer "+key).encode("ascii")):
         raise HTTPException(403,"Forbidden")
     return await deliver(request,"NEXUS QUANTUM","quantum-relay")
+
+def register_support_routes(app):
+    app.add_api_route("/api/support/contact",mininex_contact,methods=["POST"],include_in_schema=False)
+    app.add_api_route("/internal/support/quantum",quantum_contact,methods=["POST"],include_in_schema=False)

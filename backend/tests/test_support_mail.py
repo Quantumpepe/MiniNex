@@ -1,4 +1,3 @@
-import importlib
 from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -6,7 +5,7 @@ from backend import support_mail as mail
 
 def test_shared_mail_routes_and_labels(monkeypatch):
     app=FastAPI()
-    app.include_router(mail.router)
+    mail.register_support_routes(app)
     client=TestClient(app)
     monkeypatch.setattr(mail,"_attempts",mail.deque())
     monkeypatch.setattr(mail,"_seen",{})
