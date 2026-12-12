@@ -1097,3 +1097,5 @@
 .mininex-recipient-delete{display:flex;align-items:center;justify-content:center;flex:0 0 44px;min-height:44px;padding:8px;border:0;background:transparent;color:#e6a7a2;cursor:pointer}
 .mininex-recipient-option:hover,.mininex-recipient-option:focus-visible,.mininex-recipient-delete:hover,.mininex-recipient-delete:focus-visible{background:#16403e}
 .mininex-recipient-trigger:focus-visible{outline:2px solid #70edc1;outline-offset:2px}
+
+.support-contact-toggle{width:100%;padding:12px;background:#102a2a;border:1px solid #54e8b3;color:#eaf6f4;border-radius:10px}.support-contact-form fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:12px}.support-contact-form label{display:grid;gap:5px}.support-contact-form input,.support-contact-form textarea,.support-contact-form select{font:inherit;width:100%;min-width:0;color:#eaf6f4;background:#071219;border:1px solid #37504c;border-radius:8px;padding:10px}.support-contact-form textarea{resize:vertical}.support-contact-form [role=status]:empty{display:none}

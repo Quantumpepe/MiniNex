@@ -215,6 +215,10 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MiniNex API", version="0.8.6", lifespan=lifespan)
 
+# Isolated support endpoints; no access to trading or signing state.
+from .support_mail import router as support_mail_router
+app.include_router(support_mail_router)
+
 # Only known public browser origins can access read-only market/paper API.
 # Extra frontends: MININEX_ALLOWED_ORIGINS=https://my-mininex.example
 _allowed_origins = [

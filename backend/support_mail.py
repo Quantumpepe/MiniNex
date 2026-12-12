@@ -1,0 +1,115 @@
+"""Isolated shared contact mail. No trading, database, wallet or signing access."""
+import asyncio
+import hmac
+import json
+import os
+import re
+import smtplib
+import ssl
+import threading
+import time
+from collections import deque
+from email.message import EmailMessage
+
+from fastapi import APIRouter, Request, HTTPException
+from fastapi.responses import JSONResponse
+from .auth import verify_privy_bearer
+
+router = APIRouter()
+TOPICS = {"general", "support", "business", "security"}
+EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
+_guard = threading.Lock()
+_attempts = deque()
+_seen = {}
+MAX_BODY = 20000
+
+def valid_email(value):
+    return isinstance(value, str) and len(value) <= 254 and EMAIL.fullmatch(value) is not None
+
+def config():
+    address = os.getenv("SHARED_SUPPORT_EMAIL", "")
+    password = os.getenv("SHARED_SUPPORT_SMTP_PASS", "")
+    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or not valid_email(address) or not password:
+        return None
+    return address, password
+
+def validate(data):
+    if not isinstance(data, dict) or set(data) != {"name", "email", "topic", "message", "request_id"}:
+        raise HTTPException(400, "Invalid support request")
+    if any(not isinstance(v, str) for v in data.values()):
+        raise HTTPException(400, "Invalid support request")
+    name, reply, topic, message, rid = (data[k] for k in ("name","email","topic","message","request_id"))
+    if not name.strip() or len(name)>120 or any(ord(c)<32 or ord(c)==127 for c in name) or not valid_email(reply) or topic not in TOPICS or not 10<=len(message.strip())<=4000 or len(message)>4000 or any((ord(c)<32 and c not in "\n\r\t") or ord(c)==127 for c in message) or not re.fullmatch(r"[a-f0-9]{48}", rid):
+        raise HTTPException(400, "Invalid support request")
+    return name.strip(), reply, topic, message.strip(), rid
+
+async def read_request(request):
+    if request.headers.get("content-type","").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "JSON required")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body)+len(chunk)>MAX_BODY:
+            raise HTTPException(413, "Support request too large")
+        body.extend(chunk)
+    try:
+        return validate(json.loads(body))
+    except (ValueError, UnicodeError, RecursionError):
+        raise HTTPException(400, "Invalid support request") from None
+
+def reserve(project, identity, rid, now=None):
+    now = time.monotonic() if now is None else now
+    key = (project, rid)
+    with _guard:
+        while _attempts and now-_attempts[0][0]>=86400:
+            _attempts.popleft()
+        for k, ts in list(_seen.items()):
+            if now-ts>=86400:
+                del _seen[k]
+        if key in _seen:
+            raise HTTPException(409, "Request already attempted")
+        if len(_attempts)>=60 or sum(1 for ts, p, _ in _attempts if p==project and now-ts<60)>=5 or sum(1 for ts, p, i in _attempts if p==project and i==identity and now-ts<3600)>= (30 if project=="NEXUS QUANTUM" else 5):
+            raise HTTPException(429, "Support rate limit")
+        _seen[key]=now
+        _attempts.append((now,project,identity))
+
+def send_mail(settings, project, data):
+    address,password=settings
+    name,reply,topic,message,rid=data
+    mail=EmailMessage()
+    mail["From"]=address
+    mail["To"]=address
+    mail["Reply-To"]=reply
+    mail["Subject"]=f"[{project}] {topic.title()} - {rid[:12]}"
+    mail.set_content(f"Project: {project}\nName: {name}\nReply address: {reply}\nCategory: {topic}\nRequest: {rid}\n\n{message}")
+    context=ssl.create_default_context()
+    context.minimum_version=ssl.TLSVersion.TLSv1_2
+    with smtplib.SMTP_SSL("asmtp.mail.hostpoint.ch",465,context=context,timeout=12) as smtp:
+        smtp.login(address,password)
+        refused=smtp.send_message(mail,from_addr=address,to_addrs=[address])
+        if refused:
+            raise RuntimeError("SMTP refused recipient")
+
+async def deliver(request, project, identity):
+    settings=config()
+    if not settings:
+        raise HTTPException(503, "Support sending unavailable")
+    data=await read_request(request)
+    reserve(project,identity,data[-1])
+    try:
+        await asyncio.to_thread(send_mail,settings,project,data)
+    except Exception:
+        raise HTTPException(502, "Support delivery not confirmed") from None
+    return JSONResponse({"ok":True},headers={"Cache-Control":"no-store"})
+
+@router.post("/api/support/contact",include_in_schema=False)
+async def mininex_contact(request: Request):
+    identity=verify_privy_bearer(request.headers.get("authorization"))["user_id"]
+    return await deliver(request,"MININEX",identity)
+
+@router.post("/internal/support/quantum",include_in_schema=False)
+async def quantum_contact(request: Request):
+    key=os.getenv("QUANTUM_SUPPORT_RELAY_KEY","")
+    header=request.headers.get("authorization","")
+    if len(key)!=64 or not re.fullmatch(r"[a-f0-9]{64}",key) or not hmac.compare_digest(header.encode("utf-8"),("Bearer "+key).encode("ascii")):
+        raise HTTPException(403,"Forbidden")
+    return await deliver(request,"NEXUS QUANTUM","quantum-relay")

@@ -24,6 +24,7 @@ import {summarizeHomePaperPortfolio,HOME_PAPER_PORTFOLIO_COINS,
   readObservedPaperEquity,appendObservedPaperEquity,
   saveObservedPaperEquity} from './paperPortfolio.js';
 import HelpCenter from './HelpCenter.jsx';
+import SupportContact from './SupportContact.jsx';
 import ActivityReport from './ActivityReport.jsx';
 import BlockchainPreview from './BlockchainPreview.jsx';
 import ChainTransactions from './ChainTransactions.jsx';
@@ -541,6 +542,7 @@ export default function App() {
         {page==='settings'&&<>
           <section className="page-heading settings-heading"><h1>{t.settings}</h1><button type="button" className="settings-info-button" aria-label={t.helpTitle} aria-expanded={helpOpen} aria-controls="mininex-help" onClick={()=>setHelpOpen(v=>!v)}><Info size={22}/></button></section>
           {helpOpen && <HelpCenter t={t}/>}
+          <SupportContact lang={language}/>
 
           <section className="panel settings-panel"><div className="settings-row"><span className="settings-icon"><Globe2 size={21}/></span><div><h2>{t.language}</h2></div></div>
             <div className="language-options"><button type="button" className={language==='de'?'chosen':''} onClick={()=>chooseLang('de')}><span>🇩🇪 Deutsch</span>{language==='de'&&<Check size={17}/>}</button><button type="button" className={language==='en'?'chosen':''} onClick={()=>chooseLang('en')}><span>🇬🇧 English</span>{language==='en'&&<Check size={17}/>}</button></div>
