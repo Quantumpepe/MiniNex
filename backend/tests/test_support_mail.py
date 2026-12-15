@@ -90,3 +90,25 @@ def test_resend_failure_never_falls_back_to_smtp(monkeypatch):
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.setenv("SHARED_SUPPORT_SMTP_PASS", "mock-only")
     assert mail.config() is None
+
+
+def test_analyt_relay_auth_fixed_destination_and_duplicate(monkeypatch):
+    app=FastAPI()
+    mail.register_support_routes(app)
+    client=TestClient(app)
+    monkeypatch.setattr(mail,"_attempts",mail.deque())
+    monkeypatch.setattr(mail,"_seen",{})
+    monkeypatch.setenv("SHARED_SUPPORT_ENABLED","true")
+    monkeypatch.setenv("SHARED_SUPPORT_TRANSPORT","resend")
+    monkeypatch.setenv("RESEND_API_KEY","re_mock")
+    monkeypatch.setenv("NEXUS_ANALYT_SUPPORT_RELAY_KEY","d"*64)
+    monkeypatch.setenv("NEXUS_ANALYT_SUPPORT_EMAIL","support@example.com")
+    payload={"ticket_id":"SUP-0123456789","to":"support@example.com","subject":"Support request","text":"Example ticket","reply_to":"visitor@example.net"}
+    headers={"Authorization":"Bearer "+"d"*64}
+    with patch.object(mail,"send_resend",return_value="test-id") as sender:
+        assert client.post("/internal/support/analyt",json=payload).status_code==403
+        assert client.post("/internal/support/analyt",json={**payload,"to":"external@example.net"},headers=headers).status_code==400
+        assert client.post("/internal/support/analyt",json=payload,headers=headers).json()=={"ok":True}
+        assert sender.call_args.args[1:]==("NEXUS ANALYT","support@example.com","[NEXUS ANALYT] Support request","Example ticket","visitor@example.net","SUP-0123456789")
+        assert client.post("/internal/support/analyt",json=payload,headers=headers).status_code==409
+        assert sender.call_count==1
