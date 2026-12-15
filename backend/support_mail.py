@@ -53,18 +53,21 @@ def validate(data):
         raise HTTPException(400, "Invalid support request")
     return name.strip(), reply, topic, message.strip(), rid
 
-async def read_request(request):
+async def read_json(request, max_body=MAX_BODY):
     if request.headers.get("content-type","").split(";")[0].strip().lower() != "application/json":
         raise HTTPException(415, "JSON required")
     body = bytearray()
     async for chunk in request.stream():
-        if len(body)+len(chunk)>MAX_BODY:
+        if len(body)+len(chunk)>max_body:
             raise HTTPException(413, "Support request too large")
         body.extend(chunk)
     try:
-        return validate(json.loads(body))
+        return json.loads(body)
     except (ValueError, UnicodeError, RecursionError):
         raise HTTPException(400, "Invalid support request") from None
+
+async def read_request(request):
+    return validate(await read_json(request))
 
 def reserve(project, identity, rid, now=None):
     now = time.monotonic() if now is None else now
@@ -77,10 +80,32 @@ def reserve(project, identity, rid, now=None):
                 del _seen[k]
         if key in _seen:
             raise HTTPException(409, "Request already attempted")
-        if len(_attempts)>=60 or sum(1 for ts, p, _ in _attempts if p==project and now-ts<60)>=5 or sum(1 for ts, p, i in _attempts if p==project and i==identity and now-ts<3600)>= (30 if project=="NEXUS QUANTUM" else 5):
+        if len(_attempts)>=60 or sum(1 for ts, p, _ in _attempts if p==project and now-ts<60)>=5 or sum(1 for ts, p, i in _attempts if p==project and i==identity and now-ts<3600)>= (30 if project in {"NEXUS QUANTUM", "NEXUS ANALYT"} else 5):
             raise HTTPException(429, "Support rate limit")
         _seen[key]=now
         _attempts.append((now,project,identity))
+
+def send_resend(api_key, project, recipient, subject, text, reply, rid):
+    payload = {
+        "from": f"{project} <contact@notify.nexus-quantum.com>",
+        "to": [recipient],
+        "subject": subject,
+        "text": text,
+    }
+    if reply:
+        payload["reply_to"] = reply
+    response = httpx.post(
+        "https://api.resend.com/emails", json=payload,
+        headers={"Authorization": "Bearer " + api_key,
+                 "Idempotency-Key": project.lower().replace(" ", "-") + "/" + rid},
+        timeout=12.0, follow_redirects=False, trust_env=False,
+    )
+    if not response.is_success:
+        raise RuntimeError(f"Resend rejected request ({response.status_code})")
+    result = response.json()
+    if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
+        raise RuntimeError("Resend acceptance not confirmed")
+    return result["id"]
 
 def send_mail(settings, project, data):
     address,password=settings
@@ -93,24 +118,7 @@ def send_mail(settings, project, data):
     mail.set_content(f"Project: {project}\nName: {name}\nReply address: {reply}\nCategory: {topic}\nRequest: {rid}\n\n{message}")
     transport = os.getenv("SHARED_SUPPORT_TRANSPORT", "smtp")
     if transport == "resend":
-        payload = {
-            "from": f"{project} <contact@notify.nexus-quantum.com>",
-            "to": [address],
-            "reply_to": reply,
-            "subject": str(mail["Subject"]),
-            "text": mail.get_content(),
-        }
-        response = httpx.post(
-            "https://api.resend.com/emails", json=payload,
-            headers={"Authorization": "Bearer " + password,
-                     "Idempotency-Key": project.lower().replace(" ", "-") + "/" + rid},
-            timeout=12.0, follow_redirects=False, trust_env=False,
-        )
-        if not response.is_success:
-            raise RuntimeError(f"Resend rejected request ({response.status_code})")
-        result = response.json()
-        if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
-            raise RuntimeError("Resend acceptance not confirmed")
+        send_resend(password, project, address, str(mail["Subject"]), mail.get_content(), reply, rid)
         return
     if transport != "smtp":
         raise RuntimeError("Unknown mail transport")
@@ -155,6 +163,31 @@ async def quantum_contact(request: Request):
         raise HTTPException(403,"Forbidden")
     return await deliver(request,"NEXUS QUANTUM","quantum-relay")
 
+async def analyt_contact(request: Request):
+    key = os.getenv("NEXUS_ANALYT_SUPPORT_RELAY_KEY", "")
+    header = request.headers.get("authorization", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", key) or not hmac.compare_digest(header.encode("utf-8"), ("Bearer " + key).encode("ascii")):
+        raise HTTPException(403, "Forbidden")
+    api_key = os.getenv("RESEND_API_KEY", "")
+    recipient = os.getenv("NEXUS_ANALYT_SUPPORT_EMAIL", "support@nexus-analyt.com")
+    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or os.getenv("SHARED_SUPPORT_TRANSPORT") != "resend" or not api_key.startswith("re_") or not valid_email(recipient):
+        raise HTTPException(503, "Support sending unavailable")
+    data = await read_json(request, 65536)
+    if not isinstance(data, dict) or set(data) != {"ticket_id", "to", "subject", "text", "reply_to"} or any(not isinstance(v, str) for v in data.values()):
+        raise HTTPException(400, "Invalid support request")
+    rid, to, subject, body, reply = (data[k] for k in ("ticket_id", "to", "subject", "text", "reply_to"))
+    if to.lower() != recipient.lower() or not re.fullmatch(r"SUP-[A-F0-9]{10}", rid) or not 1 <= len(subject) <= 300 or any(ord(c) < 32 or ord(c) == 127 for c in subject) or not 1 <= len(body) <= 12000 or (reply and not valid_email(reply)):
+        raise HTTPException(400, "Invalid support request")
+    reserve("NEXUS ANALYT", "analyt-relay", rid)
+    try:
+        await asyncio.to_thread(send_resend, api_key, "NEXUS ANALYT", recipient, "[NEXUS ANALYT] " + subject, body, reply, rid)
+    except Exception as exc:
+        logger.warning("Support delivery failure project=NEXUS ANALYT type=%s", type(exc).__name__)
+        raise HTTPException(502, "Support delivery not confirmed") from None
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
 def register_support_routes(app):
     app.add_api_route("/api/support/contact",mininex_contact,methods=["POST"],include_in_schema=False)
     app.add_api_route("/internal/support/quantum",quantum_contact,methods=["POST"],include_in_schema=False)
+
+    app.add_api_route("/internal/support/analyt",analyt_contact,methods=["POST"],include_in_schema=False)
