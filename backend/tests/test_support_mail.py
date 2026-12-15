@@ -52,3 +52,63 @@ def test_starttls_failure_never_sends_credentials_or_mail():
             mail.send_mail(("support@example.com","mock-only"),"NEXUS QUANTUM",data)
         session.login.assert_not_called()
         session.send_message.assert_not_called()
+
+
+def test_resend_transport_preserves_fixed_recipient_and_reply(monkeypatch):
+    monkeypatch.setenv("SHARED_SUPPORT_TRANSPORT", "resend")
+    monkeypatch.setenv("SHARED_SUPPORT_ENABLED", "true")
+    monkeypatch.setenv("SHARED_SUPPORT_EMAIL", "support@example.com")
+    monkeypatch.setenv("RESEND_API_KEY", "re_mock")
+    data=mail.validate({"name":"Example","email":"visitor@example.net","topic":"support","message":"Example message","request_id":"e"*48})
+    with patch.object(mail.httpx, "post") as post, patch.object(mail.smtplib, "SMTP") as smtp:
+        post.return_value.is_success=True
+        post.return_value.json.return_value={"id":"test-id"}
+        mail.send_mail(mail.config(), "NEXUS QUANTUM", data)
+        args, kwargs = post.call_args
+        assert args == ("https://api.resend.com/emails",)
+        assert kwargs["follow_redirects"] is False
+        assert kwargs["json"]["to"] == ["support@example.com"]
+        assert kwargs["json"]["reply_to"] == "visitor@example.net"
+        assert kwargs["json"]["from"] == "NEXUS QUANTUM <contact@notify.nexus-quantum.com>"
+        assert kwargs["json"]["subject"].startswith("[NEXUS QUANTUM]")
+        assert kwargs["headers"]["Idempotency-Key"] == "nexus-quantum/" + "e"*48
+        smtp.assert_not_called()
+
+
+def test_resend_failure_never_falls_back_to_smtp(monkeypatch):
+    import pytest
+    monkeypatch.setenv("SHARED_SUPPORT_TRANSPORT", "resend")
+    data=mail.validate({"name":"Example","email":"visitor@example.net","topic":"support","message":"Example message","request_id":"f"*48})
+    with patch.object(mail.httpx, "post") as post, patch.object(mail.smtplib, "SMTP") as smtp:
+        post.return_value.is_success=False
+        post.return_value.status_code=403
+        with pytest.raises(RuntimeError):
+            mail.send_mail(("support@example.com","re_mock"),"MININEX",data)
+        smtp.assert_not_called()
+    monkeypatch.setenv("SHARED_SUPPORT_ENABLED", "true")
+    monkeypatch.setenv("SHARED_SUPPORT_EMAIL", "support@example.com")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.setenv("SHARED_SUPPORT_SMTP_PASS", "mock-only")
+    assert mail.config() is None
+
+
+def test_analyt_relay_auth_fixed_destination_and_duplicate(monkeypatch):
+    app=FastAPI()
+    mail.register_support_routes(app)
+    client=TestClient(app)
+    monkeypatch.setattr(mail,"_attempts",mail.deque())
+    monkeypatch.setattr(mail,"_seen",{})
+    monkeypatch.setenv("SHARED_SUPPORT_ENABLED","true")
+    monkeypatch.setenv("SHARED_SUPPORT_TRANSPORT","resend")
+    monkeypatch.setenv("RESEND_API_KEY","re_mock")
+    monkeypatch.setenv("NEXUS_ANALYT_SUPPORT_RELAY_KEY","d"*64)
+    monkeypatch.setenv("NEXUS_ANALYT_SUPPORT_EMAIL","support@example.com")
+    payload={"ticket_id":"SUP-0123456789","to":"support@example.com","subject":"Support request","text":"Example ticket","reply_to":"visitor@example.net"}
+    headers={"Authorization":"Bearer "+"d"*64}
+    with patch.object(mail,"send_resend",return_value="test-id") as sender:
+        assert client.post("/internal/support/analyt",json=payload).status_code==403
+        assert client.post("/internal/support/analyt",json={**payload,"to":"external@example.net"},headers=headers).status_code==400
+        assert client.post("/internal/support/analyt",json=payload,headers=headers).json()=={"ok":True}
+        assert sender.call_args.args[1:]==("NEXUS ANALYT","support@example.com","[NEXUS ANALYT] Support request","Example ticket","visitor@example.net","SUP-0123456789")
+        assert client.post("/internal/support/analyt",json=payload,headers=headers).status_code==409
+        assert sender.call_count==1
