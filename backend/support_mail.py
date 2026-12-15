@@ -9,6 +9,7 @@ import smtplib
 import ssl
 import threading
 import time
+import httpx
 from collections import deque
 from email.message import EmailMessage
 
@@ -29,10 +30,18 @@ def valid_email(value):
 
 def config():
     address = os.getenv("SHARED_SUPPORT_EMAIL", "")
-    password = os.getenv("SHARED_SUPPORT_SMTP_PASS", "")
-    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or not valid_email(address) or not password:
+    transport = os.getenv("SHARED_SUPPORT_TRANSPORT", "smtp")
+    if transport == "smtp":
+        secret = os.getenv("SHARED_SUPPORT_SMTP_PASS", "")
+    elif transport == "resend":
+        secret = os.getenv("RESEND_API_KEY", "")
+        if not secret.startswith("re_"):
+            return None
+    else:
         return None
-    return address, password
+    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or not valid_email(address) or not secret:
+        return None
+    return address, secret
 
 def validate(data):
     if not isinstance(data, dict) or set(data) != {"name", "email", "topic", "message", "request_id"}:
@@ -82,6 +91,29 @@ def send_mail(settings, project, data):
     mail["Reply-To"]=reply
     mail["Subject"]=f"[{project}] {topic.title()} - {rid[:12]}"
     mail.set_content(f"Project: {project}\nName: {name}\nReply address: {reply}\nCategory: {topic}\nRequest: {rid}\n\n{message}")
+    transport = os.getenv("SHARED_SUPPORT_TRANSPORT", "smtp")
+    if transport == "resend":
+        payload = {
+            "from": f"{project} <contact@notify.nexus-quantum.com>",
+            "to": [address],
+            "reply_to": reply,
+            "subject": str(mail["Subject"]),
+            "text": mail.get_content(),
+        }
+        response = httpx.post(
+            "https://api.resend.com/emails", json=payload,
+            headers={"Authorization": "Bearer " + password,
+                     "Idempotency-Key": project.lower().replace(" ", "-") + "/" + rid},
+            timeout=12.0, follow_redirects=False, trust_env=False,
+        )
+        if not response.is_success:
+            raise RuntimeError(f"Resend rejected request ({response.status_code})")
+        result = response.json()
+        if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
+            raise RuntimeError("Resend acceptance not confirmed")
+        return
+    if transport != "smtp":
+        raise RuntimeError("Unknown mail transport")
     context=ssl.create_default_context()
     context.minimum_version=ssl.TLSVersion.TLSv1_2
     with smtplib.SMTP("asmtp.mail.hostpoint.ch",587,timeout=12) as smtp:
@@ -105,7 +137,7 @@ async def deliver(request, project, identity):
         # Never log the SMTP response string, addresses, credentials or request content.
         code = getattr(exc, "smtp_code", None)
         error_number = getattr(exc, "errno", None)
-        logger.warning("Support SMTP failure project=%s type=%s smtp_code=%s errno=%s",
+        logger.warning("Support delivery failure project=%s type=%s smtp_code=%s errno=%s",
                        project, type(exc).__name__,
                        code if isinstance(code, int) else "-",
                        error_number if isinstance(error_number, int) else "-")
