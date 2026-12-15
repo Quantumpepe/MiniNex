@@ -16,6 +16,11 @@ DDL = """CREATE TABLE IF NOT EXISTS support_outbox (
  sent_at timestamptz, provider_id text,
  PRIMARY KEY (project, request_id)
 )"""
+PAUSE_DDL = """CREATE TABLE IF NOT EXISTS support_outbox_pause (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ until_at timestamptz NOT NULL
+)"""
+
 def connect():
     return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=5,
                            options="-c statement_timeout=5000 -c lock_timeout=3000")
@@ -40,13 +45,16 @@ def process_one():
     # Session lock prevents concurrent sends across workers and deployments.
     with connect() as conn:
         conn.execute(DDL)
+        conn.execute(PAUSE_DDL)
         conn.commit()
         if not conn.execute("SELECT pg_try_advisory_lock(%s)", (LOCK,)).fetchone()[0]:
             return False
         try:
             # Keep only deduplication metadata after delivery, purge after 30 days.
             conn.execute("DELETE FROM support_outbox WHERE sent_at < now() - interval '30 days'")
-            # A provider quota failure pauses every pending message.
+            # A provider quota failure pauses every pending message, including new arrivals.
+            if conn.execute("SELECT 1 FROM support_outbox_pause WHERE until_at > now()").fetchone():
+                return False
             row = conn.execute("""SELECT project, request_id, recipient, subject, body, reply_to, attempts
                 FROM support_outbox WHERE sent_at IS NULL AND next_attempt <= now()
                 ORDER BY next_attempt, created_at LIMIT 1""").fetchone()
@@ -63,6 +71,9 @@ def process_one():
                     next_attempt=now()+%s*interval '1 second'
                     WHERE project=%s AND request_id=%s""",(delay,project,rid))
                 if status == 429:
+                    conn.execute("""INSERT INTO support_outbox_pause(singleton,until_at)
+                        VALUES(true,now()+interval '1 hour') ON CONFLICT(singleton)
+                        DO UPDATE SET until_at=EXCLUDED.until_at""")
                     conn.execute("""UPDATE support_outbox SET next_attempt=GREATEST(next_attempt,now()+interval '1 hour')
                         WHERE sent_at IS NULL""")
                 conn.commit()
