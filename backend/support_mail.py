@@ -84,7 +84,10 @@ def send_mail(settings, project, data):
     mail.set_content(f"Project: {project}\nName: {name}\nReply address: {reply}\nCategory: {topic}\nRequest: {rid}\n\n{message}")
     context=ssl.create_default_context()
     context.minimum_version=ssl.TLSVersion.TLSv1_2
-    with smtplib.SMTP_SSL("asmtp.mail.hostpoint.ch",465,context=context,timeout=12) as smtp:
+    with smtplib.SMTP("asmtp.mail.hostpoint.ch",587,timeout=12) as smtp:
+        smtp.ehlo()
+        smtp.starttls(context=context)
+        smtp.ehlo()
         smtp.login(address,password)
         refused=smtp.send_message(mail,from_addr=address,to_addrs=[address])
         if refused:
