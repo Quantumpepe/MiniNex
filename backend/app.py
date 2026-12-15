@@ -197,9 +197,13 @@ async def lifespan(app: FastAPI):
     await native_passive_settlement.start()
     await portfolio_history.start()
     await market_chart_archive.start()
+    from .support_outbox import worker as support_outbox_worker
+    support_task = asyncio.create_task(support_outbox_worker())
     try:
         yield
     finally:
+        support_task.cancel()
+        await asyncio.gather(support_task, return_exceptions=True)
         await market_chart_archive.stop()
         await portfolio_history.stop()
         await native_passive_settlement.stop()

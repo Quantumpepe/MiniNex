@@ -16,6 +16,7 @@ from email.message import EmailMessage
 from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse
 from .auth import verify_privy_bearer
+from .support_outbox import enqueue
 
 TOPICS = {"general", "support", "business", "security"}
 EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
@@ -101,7 +102,9 @@ def send_resend(api_key, project, recipient, subject, text, reply, rid):
         timeout=12.0, follow_redirects=False, trust_env=False,
     )
     if not response.is_success:
-        raise RuntimeError(f"Resend rejected request ({response.status_code})")
+        error = RuntimeError(f"Resend rejected request ({response.status_code})")
+        error.status_code = response.status_code
+        raise error
     result = response.json()
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise RuntimeError("Resend acceptance not confirmed")
@@ -133,7 +136,23 @@ def send_mail(settings, project, data):
         if refused:
             raise RuntimeError("SMTP refused recipient")
 
+async def queue_message(project, recipient, subject, body, reply, rid):
+    try:
+        await asyncio.to_thread(enqueue,project,recipient,subject,body,reply,rid)
+    except Exception as exc:
+        logger.warning("Support storage failure project=%s type=%s",project,type(exc).__name__)
+        raise HTTPException(503,"Support storage unavailable") from None
+
 async def deliver(request, project, identity):
+    if os.getenv("SHARED_SUPPORT_TRANSPORT") == "resend":
+        address = os.getenv("SHARED_SUPPORT_EMAIL", "")
+        if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or not valid_email(address):
+            raise HTTPException(503, "Support sending unavailable")
+        name,reply,topic,message,rid = await read_request(request)
+        subject = f"[{project}] {topic.title()} - {rid[:12]}"
+        body = f"Project: {project}\nName: {name}\nReply address: {reply}\nCategory: {topic}\nRequest: {rid}\n\n{message}\n"
+        await queue_message(project,address,subject,body,reply,rid)
+        return JSONResponse({"ok":True},headers={"Cache-Control":"no-store"})
     settings=config()
     if not settings:
         raise HTTPException(503, "Support sending unavailable")
@@ -170,7 +189,7 @@ async def analyt_contact(request: Request):
         raise HTTPException(403, "Forbidden")
     api_key = os.getenv("RESEND_API_KEY", "")
     recipient = os.getenv("NEXUS_ANALYT_SUPPORT_EMAIL", "support@nexus-analyt.com")
-    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or os.getenv("SHARED_SUPPORT_TRANSPORT") != "resend" or not api_key.startswith("re_") or not valid_email(recipient):
+    if os.getenv("SHARED_SUPPORT_ENABLED") != "true" or os.getenv("SHARED_SUPPORT_TRANSPORT") != "resend" or not valid_email(recipient):
         raise HTTPException(503, "Support sending unavailable")
     data = await read_json(request, 65536)
     if not isinstance(data, dict) or set(data) != {"ticket_id", "to", "subject", "text", "reply_to"} or any(not isinstance(v, str) for v in data.values()):
@@ -178,12 +197,7 @@ async def analyt_contact(request: Request):
     rid, to, subject, body, reply = (data[k] for k in ("ticket_id", "to", "subject", "text", "reply_to"))
     if to.lower() != recipient.lower() or not re.fullmatch(r"SUP-[A-F0-9]{10}", rid) or not 1 <= len(subject) <= 300 or any(ord(c) < 32 or ord(c) == 127 for c in subject) or not 1 <= len(body) <= 12000 or (reply and not valid_email(reply)):
         raise HTTPException(400, "Invalid support request")
-    reserve("NEXUS ANALYT", "analyt-relay", rid)
-    try:
-        await asyncio.to_thread(send_resend, api_key, "NEXUS ANALYT", recipient, "[NEXUS ANALYT] " + subject, body, reply, rid)
-    except Exception as exc:
-        logger.warning("Support delivery failure project=NEXUS ANALYT type=%s", type(exc).__name__)
-        raise HTTPException(502, "Support delivery not confirmed") from None
+    await queue_message("NEXUS ANALYT", recipient, "[NEXUS ANALYT] " + subject, body, reply, rid)
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 def register_support_routes(app):
