@@ -28,11 +28,27 @@ def test_shared_mail_routes_and_labels(monkeypatch):
 
 def test_fixed_recipient_and_project_subject():
     data=mail.validate({"name":"Example","email":"visitor@example.net","topic":"support","message":"Example message","request_id":"c"*48})
-    with patch.object(mail.smtplib,"SMTP_SSL") as smtp:
+    with patch.object(mail.smtplib,"SMTP") as smtp:
         smtp.return_value.__enter__.return_value.send_message.return_value={}
         mail.send_mail(("support@example.com","mock-only"),"MININEX",data)
-        call=smtp.return_value.__enter__.return_value.send_message.call_args
+        smtp.assert_called_once_with("asmtp.mail.hostpoint.ch",587,timeout=12)
+        session=smtp.return_value.__enter__.return_value
+        assert [c[0] for c in session.method_calls]==["ehlo","starttls","ehlo","login","send_message"]
+        assert session.starttls.call_args.kwargs["context"].minimum_version==mail.ssl.TLSVersion.TLSv1_2
+        call=session.send_message.call_args
         assert call.args[0]["Subject"].startswith("[MININEX]")
         assert call.args[0]["Reply-To"]=="visitor@example.net"
         assert call.kwargs["to_addrs"]==["support@example.com"]
         assert "Project: MININEX" in call.args[0].get_content()
+
+
+def test_starttls_failure_never_sends_credentials_or_mail():
+    import pytest
+    data=mail.validate({"name":"Example","email":"visitor@example.net","topic":"support","message":"Example message","request_id":"d"*48})
+    with patch.object(mail.smtplib,"SMTP") as smtp:
+        session=smtp.return_value.__enter__.return_value
+        session.starttls.side_effect=mail.smtplib.SMTPNotSupportedError("STARTTLS required")
+        with pytest.raises(mail.smtplib.SMTPNotSupportedError):
+            mail.send_mail(("support@example.com","mock-only"),"NEXUS QUANTUM",data)
+        session.login.assert_not_called()
+        session.send_message.assert_not_called()
