@@ -105,10 +105,34 @@ def test_analyt_relay_auth_fixed_destination_and_duplicate(monkeypatch):
     monkeypatch.setenv("NEXUS_ANALYT_SUPPORT_EMAIL","support@example.com")
     payload={"ticket_id":"SUP-0123456789","to":"support@example.com","subject":"Support request","text":"Example ticket","reply_to":"visitor@example.net"}
     headers={"Authorization":"Bearer "+"d"*64}
-    with patch.object(mail,"send_resend",return_value="test-id") as sender:
+    with patch.object(mail,"enqueue") as sender:
         assert client.post("/internal/support/analyt",json=payload).status_code==403
         assert client.post("/internal/support/analyt",json={**payload,"to":"external@example.net"},headers=headers).status_code==400
         assert client.post("/internal/support/analyt",json=payload,headers=headers).json()=={"ok":True}
-        assert sender.call_args.args[1:]==("NEXUS ANALYT","support@example.com","[NEXUS ANALYT] Support request","Example ticket","visitor@example.net","SUP-0123456789")
-        assert client.post("/internal/support/analyt",json=payload,headers=headers).status_code==409
-        assert sender.call_count==1
+        assert sender.call_args.args==("NEXUS ANALYT","support@example.com","[NEXUS ANALYT] Support request","Example ticket","visitor@example.net","SUP-0123456789")
+        assert client.post("/internal/support/analyt",json=payload,headers=headers).status_code==200
+        assert sender.call_count==2
+
+
+def test_resend_queues_without_provider_key(monkeypatch):
+    app=FastAPI()
+    mail.register_support_routes(app)
+    client=TestClient(app)
+    monkeypatch.setenv("SHARED_SUPPORT_ENABLED","true")
+    monkeypatch.setenv("SHARED_SUPPORT_TRANSPORT","resend")
+    monkeypatch.setenv("SHARED_SUPPORT_EMAIL","support@example.com")
+    monkeypatch.delenv("RESEND_API_KEY",raising=False)
+    monkeypatch.setenv("QUANTUM_SUPPORT_RELAY_KEY","a"*64)
+    payload={"name":"Test","email":"visitor@example.net","topic":"support","message":"Example message","request_id":"b"*48}
+    headers={"Authorization":"Bearer "+"a"*64}
+    with patch.object(mail,"enqueue") as queue, patch.object(mail,"send_resend") as sender:
+        assert client.post("/internal/support/quantum",json=payload,headers=headers).json()=={"ok":True}
+        assert queue.call_args.args[0:2]==("NEXUS QUANTUM","support@example.com")
+        sender.assert_not_called()
+        queue.side_effect=RuntimeError("database unavailable")
+        assert client.post("/internal/support/quantum",json=payload,headers=headers).status_code==503
+
+def test_retry_delays():
+    from backend.support_outbox import retry_delay
+    assert [retry_delay(i) for i in range(7)]==[60,300,900,1800,3600,3600,3600]
+    assert retry_delay(0,429)==3600
